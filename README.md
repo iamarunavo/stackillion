@@ -8,7 +8,7 @@ answers are checked live against npm and PyPI.
 
 ## Run it
 
-Needs Node 22.13 or newer. No packages to install.
+Needs Node 22.13 or newer. Running the game needs no packages. The browser tests use Playwright, a dev dependency (see below).
 
 ```bash
 npm start
@@ -23,6 +23,21 @@ npm run check
 
 `npm run check` generates a year of days and fails if a prompt repeats within 30
 days or a template appears twice in a day.
+
+### Browser tests
+
+```bash
+npm ci
+npm run test:e2e
+```
+
+`npm run test:e2e` starts the server on an in-memory database and plays a full round in
+Chrome three ways: desktop, phone size and reduced motion. It checks that the stack grows
+only after a block lands, that prompts are not in the pixel font, and that the result panel
+is complete, then leaves screenshots and an HTML report in `.verify/`. It uses the Chrome
+installed on your machine; without Chrome, run `npx playwright install chromium` and
+remove `channel: 'chrome'` from `playwright.config.mjs`. `npm run verify` runs the
+unit tests, the day check and the browser tests together.
 
 ## How it works
 
