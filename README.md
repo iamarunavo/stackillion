@@ -31,7 +31,7 @@ npm ci
 npm run test:e2e
 ```
 
-`npm run test:e2e` starts the server on an in-memory database and plays a full round in
+`npm run test:e2e` starts the game with a stub judge (`e2e/server.mjs`, no network or API key) on an in-memory database and plays a full round in
 Chrome three ways: desktop, phone size and reduced motion. It checks that the stack grows
 only after a block lands, that prompts are not in the pixel font, and that the result panel
 is complete, then leaves screenshots and an HTML report in `.verify/`. It uses the Chrome
@@ -43,56 +43,83 @@ unit tests, the day check and the browser tests together.
 
 | File | Job |
 | --- | --- |
-| `data/lists.js` | Fixed answer lists, grouped from common to rare |
-| `lib/prompts.js` | Builds prompts and picks seven per day |
-| `lib/match.js` | Aliases, typos and scoring |
+| `lib/prompts.js` | Builds prompts from topics and twists, and picks seven per day |
+| `lib/judge.js` | Decides whether an answer is real and how rare it is |
+| `lib/llm.js` | Asks the configured model providers in order |
+| `lib/limits.js` | Request limits per visitor and the daily budget of outside calls |
+| `lib/depth.js` | Scores how many answers a prompt has |
+| `lib/match.js` | Scoring maths |
 | `lib/packages.js` | npm and PyPI lookups with a SQLite cache |
 | `lib/game.js` | Sessions, the clock, checking and player counts |
 | `server.js` | Serves the page and four API routes |
 | `public/` | The pixel scene and animations |
 
-The browser gets one prompt at a time and never gets an answer list. The server
-owns the clock.
+The browser gets one prompt at a time. The server owns the clock.
 
-## Answers that are not on a list, and open topics
+## The judge
 
-Ten topics have no answer list at all (apps and websites, gadgets, video games, consoles, AI tools,
-founders, hardware, programming concepts, retired tech, cyberattacks). For those, and for any answer
-that is not on a list, a judge decides whether the answer is real and rates how rare it is (tier 1 to 5,
-or a joke flag). The rating sets the starting score, which snaps to 10, 15, 30, 60, 85 or 100. Verdicts
-are cached, so a given answer always gets the same rating.
+There are no answer lists. A prompt is a topic ("a Git command") plus an optional twist (a starting letter or a spelling rule). A judge decides whether each answer is real and rates how rare it is (tier 1 to 5, or a joke flag). The rating sets the starting score, which snaps to 10, 15, 30, 60, 85 or 100. Verdicts are cached, so a given answer always gets the same rating.
 
-The judge tries a free-tier language model first, then Wikipedia (which can only vouch for an answer).
-Set these in a git-ignored `.env` file; `npm start` reads it. Any OpenAI-compatible endpoint works.
+Starting letters and spelling rules are checked in code before the judge is asked. A rejected answer says "Not accepted." A misspelling gets "Did you mean X?" and the box is filled with the corrected name. Package prompts are checked against npm or PyPI instead.
+
+Run `npm run judge-check` to ask the live judge 36 accept and reject cases and see where it disagrees. It uses your `.env` key and takes about a minute.
+
+The judge asks a free-tier language model first, then Gemini, then Wikipedia (which can only vouch for an answer).
+Set these in a git-ignored `.env` file; `npm start` reads it. Any OpenAI-compatible endpoint works for `JUDGE_*`.
 
 ```bash
 JUDGE_BASE_URL=https://api.groq.com/openai/v1
 JUDGE_MODEL=openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b
 JUDGE_API_KEY=<key>
+GEMINI_API_KEY=<key>
 ```
+
+`GEMINI_MODEL` overrides the Gemini models (default `gemini-3.5-flash-lite,gemini-3.1-flash-lite`). Either provider works alone.
 
 `JUDGE_MODEL` takes a comma-separated list. Free tiers limit each model separately (Groq's free tier
 allowed 100 requests a day and 8,000 tokens a minute per model when this was written), so a rate-limited
-model hands over to the next one. The model's rarity rating is then nudged by a measured signal: how much the answer's Wikipedia article is read
-(daily views over the last 60 days, from the same search request). Page views can move the model's tier by one
-level at most, and are ignored when the search lands on a disambiguation page or an article whose title does not
-match the answer, or when Wikipedia does not answer. It measures fame, not what a player thinks of first, so
-some answers will still feel off. The calibration examples in the judge's instructions keep different models on
-one yardstick.
+model hands over to the next one. The calibration examples in the judge's instructions keep different models on
+one yardstick. Wikipedia page views are not used for rarity. They ranked 11 of 20 answers with a known tier wrongly, and 10
+of those as rarer than they are: Firebase gets fewer views than Caves of Qud, because people rarely look up tools they use.
 
 Each round allows 14 outside calls and the server 60 a minute
 (`PER_SESSION` and `PER_MINUTE` in `lib/judge.js`). If every model is busy the player sees "Couldn't check
-that one right now". Ratings are a model's estimate: the cache keeps them consistent, not correct, and
+that one right now". The server makes at most 300 outside calls a day (`JUDGE_DAILY_CAP`). After that, answers the cache has
+not seen get "Today's checks are used up. Come back tomorrow."
+
+### Limits per visitor
+
+Each address may start 10 rounds a minute and send 20 answers a minute and 300 a day. Other requests are capped at 120 a minute.
+Over a limit, the player sees "Slow down a little and try again." Behind a proxy, set `TRUST_PROXY=1` so the address comes from
+`X-Forwarded-For`. Without it that header is ignored, since anyone can send it.
+
+### Prompt depth
+
+With both providers set, the server scores one prompt a minute, upcoming days first, and stops at half the daily budget. Each
+provider lists up to 30 answers with a tier. Models pad their lists, so only names both lists contain count. They are banded into easy
+(tier 1 and 2), mid (3) and rare (4 and 5). A prompt needs 12 such names and 2 in each band, or new days avoid it. Days never run
+short. If avoiding leaves fewer than seven topics, the avoided prompts come back. Set `VET=0` to turn scoring off.
+
+Prompt ids in `data/banned-prompts.json` are also avoided. `prompt_stats` in the database counts accepted, rejected and skipped
+answers per prompt, to find others worth banning.
+
+```bash
+npm run preview-days            # the next 14 days with each prompt's score
+npm run preview-days -- --vet 5 # score 5 more prompts first
+npm run preview-days -- --reroll # replace every day after today, using the latest scores
+``` Ratings are a model's estimate: the cache keeps them consistent, not correct, and
 different models can rate the same answer a level apart.
 
 ## Known limits
 
-- Rarity groups in `data/lists.js` are hand estimates until players answer.
+- The judge's rarity rating is a model's estimate until players answer.
 - Download counts include installs as a dependency, so some obscure packages look popular. Player counts correct this over time.
 - Task prompts ("a package for testing") match words in the package description,
   so some wrong answers can pass and some right ones can fail.
-- "Play again" records another answer, so one person can skew the player counts.
-- Sessions live in memory. A server restart ends rounds in progress.
-- List answers forgive formatting (`cherry_pick`) and typos that grow with word length. A near miss gets a "Did you mean?" suggestion from the server, which also means guesses can probe for entries one at a time. Rate limiting would close that.
+- Only a browser's first round of the day adds to player counts. Clearing site data or another browser starts a new player, so one person can still skew the counts.
+- Rounds survive a server restart for an hour. The request limits live in memory and reset on restart.
+- The judge accepts other ways of writing a name (`cherry_pick`) and suggests a correction for a misspelling. Each new guess costs one judge call. The limits per visitor and the daily cap bound what probing can cost.
+- Spellings of one answer share a count (`answerKey` in `lib/match.js`: `git rebase` and `rebase`, `Dijkstra's algorithm` and `Dijkstra`). For two unrelated names for one thing, such as an abbreviation and its full name, the judge sees the ten most common answers so far and is asked to reuse one. A model can still miss it, and the two then count separately.
+- Narrow topics (hardware, Git, Linux commands, file extensions) get fewer twists, set by hand per topic in `TOPICS` in `lib/prompts.js`. The depth score is two models agreeing, not a count of real answers. It is strict. The first five prompts scored all fell short of 12 agreed names, and the best had 9.
 - A day changes at midnight UTC.
 - A host behind a proxy needs `NODE_USE_ENV_PROXY=1` for package lookups.
