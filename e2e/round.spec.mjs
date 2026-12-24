@@ -1,15 +1,16 @@
 import { mkdirSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { buildPool, answersFor } from '../lib/prompts.js';
+import { buildPool } from '../lib/prompts.js';
+import { solve } from './support.mjs';
 
 const SHOTS = '.verify';
 mkdirSync(SHOTS, { recursive: true });
 
 const pool = buildPool();
-// The rarest entry of a list prompt. Other prompts are skipped so a run never needs the judge or the registries.
+// An answer the stub judge accepts. Package prompts are skipped so a run never needs the registries.
 const answerFor = text => {
   const prompt = pool.find(p => p.text === text);
-  return prompt?.kind === 'list' ? answersFor(prompt).at(-1).name : null;
+  return prompt?.kind === 'open' ? solve(prompt) : null;
 };
 const metres = async page => Number((await page.locator('#height').textContent()).replace(/\D/g, ''));
 const painted = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -54,7 +55,7 @@ test('a full round: the stack grows after each landing and the result panel is c
     }
     if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
   }
-  expect(answered, 'today has no list prompt to answer').toBeGreaterThan(0);
+  expect(answered, 'today has no judged prompt to answer').toBeGreaterThan(0);
   expect(sawPop, reduced ? 'the +N m pop showed under reduced motion' : 'the +N m pop never showed').toBe(!reduced);
 
   const score = (await page.locator('#score').textContent()).trim();

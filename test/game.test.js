@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findEntry, blend, packageBase, oneTypo, tierPoints, matchEntry, snapToTier, CLEVER_POINTS } from '../lib/match.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { blend, packageBase, snapToTier, answerKey } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
-import { buildPool, pickDay, answersFor, MIN_ANSWERS, REPEAT_DAYS } from '../lib/prompts.js';
-import { lists } from '../data/lists.js';
+import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
 import { createApp } from '../server.js';
+import { solve as solveOpen } from '../e2e/support.mjs';
 
 const reply = (status, body) => ({ status, ok: status < 400, json: async () => body });
 
@@ -22,34 +25,12 @@ function setup(options = {}) {
   let time = Date.parse('2027-03-01T12:00:00Z');
   const db = openDb(':memory:');
   const judge = options.judge ?? (async (_p, guess) => guess.includes('xqk') ? { valid: true, name: guess, tier: 3 } : { unavailable: true });
-  const game = createGame({ db, fetcher: options.fetcher ?? registry(options.downloads ?? 500), now: () => time, judge });
+  const game = createGame({ db, fetcher: options.fetcher ?? registry(options.downloads ?? 500), now: () => time, judge, banned: options.banned });
   return { game, db, tick: ms => { time += ms; } };
 }
 
 /** A valid answer for whatever prompt is open. */
-function solve(prompt) {
-  if (prompt.kind === 'list') return answersFor(prompt)[0].name;
-  if (prompt.kind === 'open') {
-    // A name with no vowels (safe for "without" rules) that carries the marker the default fake judge accepts.
-    const [kind, value] = (prompt.rule ?? ':').split(':');
-    let name = `${prompt.letter ?? 'z'}${kind === 'has' ? value : ''}xqk${kind === 'words' ? ' wvk' : ''}`;
-    while (kind === 'long' && name.length < Number(value)) name += 'xvk';
-    return name;
-  }
-  return `${prompt.letter ?? 'p'}-sample`;
-}
-
-test('matching accepts aliases and one typo, but not other words', () => {
-  assert.equal(findEntry(lists.databases, 'postgres').name, 'PostgreSQL');
-  assert.equal(findEntry(lists.databases, ' PostgreSLQ ').name, 'PostgreSQL');
-  assert.equal(findEntry(lists.extensions, '.PNG').name, 'png');
-  assert.equal(findEntry(lists.htmlTags, '<div>').name, 'div');
-  assert.equal(findEntry(lists.gitCommands, 'git commit').name, 'commit');
-  assert.equal(findEntry(lists.languages, 'Jaav'), null, 'short words get no typo allowance');
-  assert.equal(findEntry(lists.httpCodes, '4040'), null);
-  assert.equal(findEntry(lists.databases, 'banana'), null);
-  assert.ok(oneTypo('python', 'pyhton') && oneTypo('python', 'pythn') && !oneTypo('python', 'typhoon'));
-});
+const solve = prompt => prompt.kind === 'open' ? solveOpen(prompt) : `${prompt.letter ?? 'p'}-sample`;
 
 test('scores run from 10 to 100 and move with what players say', () => {
   assert.equal(packageBase(500_000_000), 10);
@@ -70,43 +51,9 @@ test('scores snap to Krillion-style levels', () => {
   for (let p = 0; p <= 100; p++) assert.ok([10, 30, 60, 85, 100].includes(snapToTier(p)), String(p));
 });
 
-test('tiers score 10, 30, 60, 85, 100 and joke answers score 15', () => {
-  const pts = name => tierPoints(findEntry(lists.languages, name));
-  assert.deepEqual(['Python', 'Go', 'Scala', 'Julia', 'Nim'].map(pts), [10, 30, 60, 85, 100]);
-  assert.equal(pts('Brainfuck'), 15, 'a joke answer scores as "too clever" whatever its tier');
-});
-
-test('matchEntry accepts typos and formatting', () => {
-  const name = (list, guess) => matchEntry(lists[list], guess).entry?.name;
-  assert.equal(name('languages', 'kotlen'), 'Kotlin');
-  assert.equal(name('gitCommands', 'cherry_pick'), 'cherry-pick');
-  assert.equal(name('gitCommands', 'cherrypick'), 'cherry-pick');
-  assert.equal(name('algorithms', 'djikstra'), 'Dijkstra');
-  assert.equal(name('algorithms', 'dijkstras'), 'Dijkstra');
-  assert.equal(name('algorithms', 'breadth first search'), 'breadth-first search');
-});
-
-test('matchEntry refuses unsafe matches', () => {
-  assert.equal(matchEntry(lists.languages, 'java').entry.name, 'Java', 'never JavaScript');
-  assert.equal(matchEntry(lists.httpCodes, '4040').entry, undefined);
-  assert.deepEqual(matchEntry(lists.languages, '...'), {});
-  assert.deepEqual(matchEntry(lists.languages, ''), {});
-  const tie = [{ name: 'abcdefg', aliases: [], tier: 0, tags: [] }, { name: 'abcdefh', aliases: [], tier: 0, tags: [] }];
-  assert.equal(matchEntry(tie, 'abcdefx').entry, undefined, 'a tie accepts neither');
-  const c = ['c', 'c++', 'c#'].map(g => matchEntry(lists.languages, g).entry?.name);
-  assert.deepEqual(c, ['C', 'C++', 'C#']);
-});
-
-test('matchEntry suggests near misses', () => {
-  const r = matchEntry(lists.algorithms, 'topologicl sorrtt');
-  assert.equal(r.entry, undefined);
-  assert.equal(r.suggestion?.name, 'topological sort');
-  assert.deepEqual(matchEntry(lists.algorithms, 'zzzzzzzz'), {});
-});
-
-test('the judge rating sets the points of an unlisted or open answer', async () => {
+test('the judge rating sets the points of an answer', async () => {
   const points = async verdict => {
-    const { game, id } = await atPrompt(plain, { judge: fakeJudge(verdict) });
+    const { game, id } = await atOpenPrompt(plain, { judge: fakeJudge(verdict) });
     return (await game.answer(id, 'zz unlisted thing')).points;
   };
   assert.equal(await points({ valid: true, name: 'A', tier: 1 }), 10);
@@ -116,6 +63,10 @@ test('the judge rating sets the points of an unlisted or open answer', async () 
   assert.equal(await points({ valid: true, name: 'E', tier: 5, joke: true }), 15, 'a joke answer is "too clever" whatever its tier');
 });
 
+/** A fake judge that returns `verdict` and counts how often it is asked. */
+const fakeJudge = verdict => { const f = async () => { f.calls++; return verdict; }; f.calls = 0; return f; };
+
+/** Opens days (up to 60) until a judged prompt that fits `pred` is open. */
 async function atOpenPrompt(pred, options) {
   for (let day = 0; day < 60; day++) {
     const s = setup(options);
@@ -127,39 +78,69 @@ async function atOpenPrompt(pred, options) {
       s.game.skip(id);
     }
   }
-  assert.fail('no day has an open prompt like that');
+  assert.fail('no day has a prompt like that');
 }
+const plain = p => !p.letter && !p.rule;
+const answerCount = db => db.prepare('SELECT COUNT(*) AS n FROM answers').get().n;
 
-test('open prompts are scored by the judge and never use a list', async () => {
+test('every answer goes to the judge, so no name gets a free pass', async () => {
+  const judge = fakeJudge({ valid: false });
+  const { game, db, id } = await atOpenPrompt(plain, { judge });
+  const r = await game.answer(id, 'Python');
+  assert.equal(r.correct, false);
+  assert.equal(judge.calls, 1);
+  assert.equal(answerCount(db), 0);
+});
+
+test('a rejected answer just says it was not accepted', async () => {
+  const judge = fakeJudge({ valid: false });
+  const open = await atOpenPrompt(plain, { judge });
+  assert.equal((await open.game.answer(open.id, 'Python')).reason, 'Not accepted.');
+  const letter = await atOpenPrompt(p => p.letter, { judge });
+  const wrongStart = letter.prompt.letter === 'z' ? 'a thing' : 'zz thing';
+  assert.equal((await letter.game.answer(letter.id, wrongStart)).reason, 'Not accepted.');
+});
+
+test('a judged answer is scored by its rating and counted', async () => {
   const judge = fakeJudge({ valid: true, name: 'Zork', tier: 4 });
-  const { game, id } = await atOpenPrompt(p => !p.letter && !p.rule, { judge });
+  const { game, db, id } = await atOpenPrompt(plain, { judge });
   const r = await game.answer(id, 'zork');
   assert.ok(r.correct);
   assert.equal(r.name, 'Zork');
   assert.equal(r.points, 85);
   assert.equal(judge.calls, 1);
+  assert.equal(db.prepare('SELECT count FROM answers WHERE answer = ?').get('Zork').count, 1);
 });
 
-test('open prompts check their letter rule in code before asking the judge', async () => {
-  const judge = fakeJudge({ valid: true, name: 'Zork', tier: 4 });
-  const { game, id, prompt } = await atOpenPrompt(p => p.letter && p.letter !== 'z', { judge });
-  const r = await game.answer(id, 'zork');
-  assert.equal(r.correct, false);
-  assert.match(r.reason, new RegExp(`start with ${prompt.letter.toUpperCase()}`));
-  assert.equal(judge.calls, 0);
-});
-
-test('the pool has open tech-culture topics next to the list topics', () => {
+test('the pool is topics and twists, with no answer lists', () => {
   const pool = buildPool();
-  const open = pool.filter(p => p.kind === 'open');
-  assert.ok(new Set(open.map(p => p.template)).size >= 8, 'at least eight open topics');
-  assert.ok(open.every(p => p.text.startsWith('Name ') && p.count > 0));
-  assert.ok(pool.filter(p => p.kind === 'list').length > 300, 'list topics are untouched');
+  const judged = pool.filter(p => p.kind !== 'package');
+  assert.ok(judged.every(p => p.kind === 'open' && !p.list && p.text.startsWith('Name ') && p.count > 0 && Array.isArray(p.category)));
+  assert.ok(new Set(judged.map(p => p.template)).size >= 20, 'at least twenty topics');
+  const http = judged.filter(p => p.template === 'http');
+  assert.ok(http.length >= 10 && http.every(p => !p.letter && (!p.rule || /^(has|ends):\d$/.test(p.rule))), 'status codes only get digit twists');
+  assert.ok(judged.filter(p => p.template !== 'http').every(p => !/^(short|ends):/.test(p.rule ?? '')), 'no twists that open names rarely meet');
 });
 
-test('every prompt has enough answers, and days follow the rules for a year', () => {
+test('topics get twists by how broad they are', () => {
+  const pool = buildPool().filter(p => p.kind === 'open');
+  const of = template => pool.filter(p => p.template === template);
+  const qualifiers = template => of(template).filter(p => !p.letter && !p.rule && !p.id.endsWith(':any'));
+  assert.ok(of('hardware').every(p => !p.letter && !p.rule), 'hardware has no letter or spelling twists');
+  assert.ok(qualifiers('hardware').length >= 4);
+  assert.ok(qualifiers('git').length >= 3);
+  assert.ok(qualifiers('linux').length >= 4);
+  for (const template of ['git', 'linux', 'extension', 'editor', 'protocol', 'htmltag', 'framework', 'database']) {
+    assert.ok(of(template).some(p => p.letter), `${template} keeps starting letters`);
+    assert.ok(of(template).every(p => !p.rule), `${template} has no spelling twists`);
+  }
+  for (const template of ['app', 'videogame', 'company', 'concept', 'ai', 'founder', 'gadget', 'retro', 'language', 'algorithm', 'cloud']) {
+    assert.ok(of(template).some(p => p.rule), `${template} keeps spelling twists`);
+  }
+});
+
+test('days follow the rules for a year', () => {
   const pool = buildPool();
-  for (const p of pool.filter(p => p.kind === 'list')) assert.ok(answersFor(p).length >= MIN_ANSWERS, p.text);
   const history = [];
   for (let n = 0; n < 365; n++) {
     const date = new Date(Date.UTC(2027, 0, 1 + n)).toISOString().slice(0, 10);
@@ -170,6 +151,17 @@ test('every prompt has enough answers, and days follow the rules for a year', ()
     assert.deepEqual(day.map(p => p.count), day.map(p => p.count).sort((a, b) => b - a));
     history.push(day.map(p => p.id));
   }
+});
+
+test('days stored with list prompts are regenerated', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'days-')), 'test.db');
+  const first = openDb(path);
+  first.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-01', '[{"id":"x","kind":"list"}]');
+  first.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', '[{"id":"y","kind":"open"}]');
+  first.close();
+  const again = openDb(path);
+  assert.deepEqual(again.prepare('SELECT date FROM days').all().map(r => r.date), ['2027-01-02']);
+  again.close();
 });
 
 test('a day is fixed once generated, and two weeks are made ahead', () => {
@@ -217,106 +209,175 @@ test('wrong guesses cost nothing and only correct ones are counted', async () =>
 });
 
 /** Opens the day's prompts until a list prompt has an answer (plain letters, 8+ long) that fits `pick`. */
-async function atListPrompt(game) {
-  const { id, date } = game.start();
-  for (const prompt of game.dayPrompts(date)) {
-    game.next(id);
-    const entry = prompt.kind === 'list' && answersFor(prompt).find(i => /^[a-z]{8,}$/i.test(i.name));
-    if (entry) return { id, prompt, entry };
-    game.skip(id);
-  }
-  assert.fail('the day has a list prompt with a long plain answer');
-}
 
-test('a typo is scored as the real answer', async () => {
-  const typo = name => name.slice(0, 2) + name[3] + name[2] + name.slice(4);
-  const b = setup();
-  const exactRun = await atListPrompt(b.game);
-  const exact = await b.game.answer(exactRun.id, exactRun.entry.name);
-  const c = setup();
-  const typoRun = await atListPrompt(c.game);
-  const r = await c.game.answer(typoRun.id, typo(typoRun.entry.name));
-  assert.ok(r.correct, 'the typo is accepted');
-  assert.equal(r.name, typoRun.entry.name, 'counted as the canonical entry');
-  assert.equal(r.points, exact.points, 'same points as the exact answer');
+test('a misspelling gets a suggestion and costs nothing', async () => {
+  const judge = fakeJudge({ valid: false, suggestion: 'Zork' });
+  const { game, db, id } = await atOpenPrompt(plain, { judge });
+  const r = await game.answer(id, 'zrok');
+  assert.deepEqual(r, { correct: false, reason: 'Not accepted.', suggestion: 'Zork' });
+  assert.equal(answerCount(db), 0);
 });
 
-test('a near miss returns a suggestion and costs nothing', async () => {
-  const { game, db } = setup();
-  const { id, entry } = await atListPrompt(game);
-  const far = [...entry.name].map((ch, i) => [1, 3, 5].includes(i) ? (ch === 'q' ? 'z' : 'q') : ch).join('');
-  const r = await game.answer(id, far);
+test('a suggestion that breaks the letter rule is dropped', async () => {
+  const judge = fakeJudge({ valid: false, suggestion: 'Qqqq' });
+  const { game, id, prompt } = await atOpenPrompt(p => p.letter, { judge });
+  const r = await game.answer(id, `${prompt.letter}zz thing`);
   assert.equal(r.correct, false);
-  assert.equal(r.suggestion, entry.name);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM answers').get().n, 0);
-  assert.ok((await game.answer(id, r.suggestion)).correct, 'the suggestion is then an ordinary answer');
-});
-
-/** A fake judge that returns `verdict` and counts how often it is asked. */
-const fakeJudge = verdict => { const f = async () => { f.calls++; return verdict; }; f.calls = 0; return f; };
-
-/** Opens days (up to 40) until a list prompt that fits `pred` is open. */
-async function atPrompt(pred, options) {
-  for (let day = 0; day < 40; day++) {
-    const s = setup(options);
-    s.tick(day * 86_400_000);
-    const { id, date } = s.game.start();
-    for (const prompt of s.game.dayPrompts(date)) {
-      s.game.next(id);
-      if (prompt.kind === 'list' && pred(prompt)) return { ...s, id, prompt };
-      s.game.skip(id);
-    }
-  }
-  assert.fail('no day has a prompt like that');
-}
-const plain = p => !p.letter && !p.rule;
-
-test('an unlisted answer the judge accepts scores by its rating', async () => {
-  const judge = fakeJudge({ valid: true, name: 'Zz Unlisted Thing', tier: 4 });
-  const { game, db, id } = await atPrompt(plain, { judge });
-  const r = await game.answer(id, 'zz unlisted thing');
-  assert.ok(r.correct);
-  assert.equal(r.name, 'Zz Unlisted Thing');
-  assert.equal(r.points, 85);
-  assert.equal(db.prepare('SELECT count FROM answers WHERE answer = ?').get('Zz Unlisted Thing').count, 1);
-});
-
-test('list answers and near misses never call the judge', async () => {
-  const judge = fakeJudge({ valid: true, name: 'X' });
-  const a = setup({ judge });
-  const { id, entry } = await atListPrompt(a.game);
-  const far = [...entry.name].map((ch, i) => [1, 3, 5].includes(i) ? (ch === 'q' ? 'z' : 'q') : ch).join('');
-  assert.equal((await a.game.answer(id, far)).suggestion, entry.name);
-  assert.ok((await a.game.answer(id, entry.name)).correct);
-  assert.equal(judge.calls, 0);
+  assert.equal(r.suggestion, undefined);
 });
 
 test('the judge is not asked when a letter or spelling rule fails', async () => {
   const judge = fakeJudge({ valid: true, name: 'X' });
-  const letter = await atPrompt(p => p.letter, { judge });
+  const letter = await atOpenPrompt(p => p.letter, { judge });
   const wrongStart = letter.prompt.letter === 'z' ? 'a thing' : 'zz thing';
-  const r1 = await letter.game.answer(letter.id, wrongStart);
-  assert.equal(r1.correct, false);
-  const rule = await atPrompt(p => p.rule?.startsWith('without:'), { judge });
+  assert.equal((await letter.game.answer(letter.id, wrongStart)).correct, false);
+  const rule = await atOpenPrompt(p => p.rule?.startsWith('without:'), { judge });
   const c = rule.prompt.rule.split(':')[1];
-  const r2 = await rule.game.answer(rule.id, `${c}${c}${c} unlisted`);
-  assert.equal(r2.correct, false);
+  assert.equal((await rule.game.answer(rule.id, `${c}${c}${c} unlisted`)).correct, false);
   assert.equal(judge.calls, 0);
 });
 
 test('a canonical name that breaks the letter rule is refused', async () => {
-  const { game, id, prompt } = await atPrompt(p => p.letter, { judge: fakeJudge({ valid: true, name: 'Qqqq Wrong Start' }) });
+  const { game, id, prompt } = await atOpenPrompt(p => p.letter, { judge: fakeJudge({ valid: true, name: 'Qqqq Wrong Start' }) });
   const l = prompt.letter === 'q' ? 'z' : prompt.letter;
-  const r = await game.answer(id, `${l}zz unlisted thing`);
-  assert.equal(r.correct, false);
+  assert.equal((await game.answer(id, `${l}zz unlisted thing`)).correct, false);
 });
 
 test('when the judge is unavailable the answer is refused and nothing is recorded', async () => {
-  const { game, db, id } = await atPrompt(plain, { judge: fakeJudge({ unavailable: true }) });
+  const { game, db, id } = await atOpenPrompt(plain, { judge: fakeJudge({ unavailable: true }) });
   const r = await game.answer(id, 'zz unlisted thing');
   assert.equal(r.correct, false);
   assert.match(r.reason, /right now/, 'says it could not check, not that the answer is wrong');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM answers').get().n, 0);
+  assert.equal(answerCount(db), 0);
+});
+
+test('the rarer-answer hint comes from what other players answered', async () => {
+  const judge = fakeJudge({ valid: true, name: 'Zork', tier: 3 });
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'Zork', 3);
+  seed.run(prompt.id, 'Quill', 1);
+  assert.equal((await game.answer(id, 'zork')).rarer, 'Quill');
+});
+
+test('no hint when your answer is already the rarest one given', async () => {
+  const judge = fakeJudge({ valid: true, name: 'Zork', tier: 3 });
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'Zork', 1);
+  seed.run(prompt.id, 'Quill', 3);
+  assert.equal((await game.answer(id, 'zork')).rarer, null);
+});
+
+test('one answer has one key, however it is written', () => {
+  const same = [['git rebase', 'Rebase'], ["Dijkstra's algorithm", 'Dijkstra', 'dijkstras algorithm'], ['Node.js', 'node js']];
+  for (const names of same) assert.equal(new Set(names.map(answerKey)).size, 1, names.join(' = '));
+  for (const names of [['C', 'C++', 'C#'], ['Java', 'JavaScript']]) assert.equal(new Set(names.map(answerKey)).size, names.length, names.join(' vs '));
+  assert.notEqual(answerKey('Algorithm'), '');
+});
+
+test('counts for two spellings of one answer are merged, old rows included', async () => {
+  const judge = fakeJudge({ valid: true, name: 'Rebase', tier: 3 });
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'git rebase', 3);
+  seed.run(prompt.id, 'Rebase', 1);
+  const r = await game.answer(id, 'rebase');
+  assert.equal(r.players, 4);
+  assert.equal(r.share, 100);
+});
+
+test('the rarer-answer hint never offers another spelling of your own answer', async () => {
+  const judge = fakeJudge({ valid: true, name: 'Zork', tier: 3 });
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'Zork', 3);
+  seed.run(prompt.id, 'git zork', 1);
+  seed.run(prompt.id, 'Quill', 1);
+  assert.equal((await game.answer(id, 'zork')).rarer, 'Quill');
+});
+
+test('the judge gets the names players gave, most common first, at most ten', async () => {
+  let seen;
+  const judge = async (_prompt, _guess, _calls, known) => { seen = known; return { valid: true, name: 'JavaScript', tier: 1 }; };
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  for (let i = 0; i < 12; i++) seed.run(prompt.id, `Name ${i}`, i + 1);
+  seed.run(prompt.id, 'JavaScript', 50);
+  const r = await game.answer(id, 'js');
+  assert.equal(seen.length, 10);
+  assert.deepEqual(seen.slice(0, 3), ['JavaScript', 'Name 11', 'Name 10']);
+  assert.equal(r.name, 'JavaScript', 'a guess mapped onto a known name joins its count');
+});
+
+test('when the day\'s checks are used up the player is told to come back tomorrow', async () => {
+  const { game, id } = await atOpenPrompt(plain, { judge: fakeJudge({ unavailable: true, capped: true }) });
+  assert.equal((await game.answer(id, 'zz thing')).reason, "Today's checks are used up. Come back tomorrow.");
+});
+
+test('only a player\'s first round of the day adds to the player counts', async () => {
+  const { game, db } = setup({ judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  const counted = () => db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM answers').get().n;
+  const play = async player => {
+    const { id, date } = game.start(player);
+    const [first] = game.dayPrompts(date);
+    game.next(id);
+    return game.answer(id, solve(first));
+  };
+  assert.ok((await play('player-1')).correct);
+  assert.equal(counted(), 1);
+  const again = await play('player-1');
+  assert.ok(again.correct && again.points > 0, 'a second round still scores');
+  assert.equal(counted(), 1, 'but is not counted');
+  await play('player-2');
+  assert.equal(counted(), 2);
+  await play(undefined);
+  assert.equal(counted(), 3, 'a round with no player id counts');
+});
+
+test('a restart resumes a round with the same prompt and deadline', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
+  let time = Date.parse('2027-03-01T12:00:00Z');
+  const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time, judge: fakeJudge({ unavailable: true }) });
+  const first = make();
+  const { id } = first.start('p');
+  const shown = first.next(id);
+  time += 5000;
+  const after = make().next(id);
+  assert.equal(after.text, shown.text);
+  assert.equal(after.remaining, SECONDS - 5);
+});
+
+test('a session older than an hour is gone, after a restart too', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
+  let time = Date.parse('2027-03-01T12:00:00Z');
+  const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
+  const game = make();
+  const { id } = game.start('p');
+  time += 3_600_001;
+  assert.equal(game.next(id).error, 'unknown session');
+  assert.equal(make().next(id).error, 'unknown session');
+});
+
+test('days never use a banned prompt or one that failed the depth check', () => {
+  const pool = buildPool();
+  const banned = pool.filter(p => p.template === 'videogame').map(p => p.id);
+  const { game, db } = setup({ banned });
+  const low = db.prepare('INSERT INTO depth (prompt_id, agreed, easy, mid, rare, at) VALUES (?, 3, 1, 1, 1, 0)');
+  for (const p of pool.filter(p => p.template === 'app')) low.run(p.id);
+  const used = game.dayPrompts('2027-03-01').concat(game.dayPrompts('2027-03-10'));
+  assert.ok(used.every(p => p.template !== 'videogame' && p.template !== 'app'));
+});
+
+test('play statistics count accepted, rejected and skipped answers per prompt', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: false }) });
+  await game.answer(id, 'zz wrong');
+  game.skip(id);
+  const row = db.prepare('SELECT accepted, rejected, skipped FROM prompt_stats WHERE prompt_id = ?').get(prompt.id);
+  assert.deepEqual({ ...row }, { accepted: 0, rejected: 1, skipped: 1 });
+  const ok = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 2 }) });
+  await ok.game.answer(ok.id, 'zork');
+  assert.equal(ok.db.prepare('SELECT accepted FROM prompt_stats WHERE prompt_id = ?').get(ok.prompt.id).accepted, 1);
 });
 
 async function atPackagePrompt(game) {
@@ -346,7 +407,7 @@ test('the web server serves only the page and never leaks files', async t => {
   t.after(() => app.close());
   const base = `http://127.0.0.1:${app.address().port}`;
   assert.equal((await fetch(base + '/')).status, 200);
-  for (const path of ['/data/lists.js', '/lib/game.js', '/../server.js', '/stackillion.db']) {
+  for (const path of ['/lib/prompts.js', '/lib/game.js', '/../server.js', '/stackillion.db']) {
     assert.equal((await fetch(base + path)).status, 404, path);
   }
   const { id } = await (await fetch(base + '/api/start', { method: 'POST' })).json();

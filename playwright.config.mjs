@@ -11,10 +11,9 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: `http://localhost:${PORT}`, trace: 'retain-on-failure' },
   webServer: {
-    command: 'node server.js',
+    command: 'node e2e/server.mjs',
     url: `http://localhost:${PORT}/`,
-    // An in-memory database and no judge keys: a run never calls the outside judge and leaves no files.
-    env: { PORT: String(PORT), DB_PATH: ':memory:', JUDGE_API_KEY: '', JUDGE_BASE_URL: '', JUDGE_MODEL: '' },
+    env: { PORT: String(PORT) },
     reuseExistingServer: false,
     timeout: 20_000,
   },

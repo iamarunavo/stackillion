@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createJudge, viewsTier, blendTier } from '../lib/judge.js';
+import { createJudge } from '../lib/judge.js';
 import { openDb } from '../lib/game.js';
 
 const env = { JUDGE_BASE_URL: 'http://j.test/v1', JUDGE_MODEL: 'm', JUDGE_API_KEY: 'secret-key' };
-const prompt = { id: 'p1', list: 'algorithms', text: 'Name an algorithm' };
+const prompt = { id: 'p1', category: ['algorithm'], text: 'Name an algorithm' };
 const res = (status, body) => ({ ok: status < 400, status, json: async () => body });
 const chat = content => res(200, { choices: [{ message: { content } }] });
 const wiki = (title, extract) => res(200, { query: { pages: { 1: { title, extract } } } });
@@ -48,66 +48,21 @@ test('a missing or out-of-range tier is simply unrated', async () => {
   }
 });
 
-test('page views map to rarity tiers', () => {
-  const table = [[1_000_000, 1], [250_000, 1], [249_999, 2], [60_000, 2], [59_999, 3], [15_000, 3], [14_999, 4], [3_000, 4], [2_999, 5], [0, 5]];
-  for (const [views, tier] of table) assert.equal(viewsTier(views), tier, String(views));
-});
-
-test('the blend nudges the model by at most one level', () => {
-  assert.equal(blendTier(1, 5), 2, 'a far-off article can only nudge');
-  assert.equal(blendTier(5, 1), 4);
-  assert.equal(blendTier(3, 3), 3);
-  assert.equal(blendTier(2, 3), 3);
-  assert.equal(blendTier(undefined, 4), 4, 'page views alone');
-  assert.equal(blendTier(3, undefined), 3, 'the model alone');
-  assert.equal(blendTier(undefined, undefined), undefined);
-});
-
-/** A Wikipedia search reply for one article, optionally with its daily page views and page properties. */
-const daily = (avg, days = 60) => Object.fromEntries(Array.from({ length: days }, (_, i) => [`2026-10-${String(i + 1).padStart(2, '0')}`, avg]));
-const article = (title, { views, pageprops, extract } = {}) => () =>
-  res(200, { query: { pages: { 1: { title, ...(extract && { extract }), ...(pageprops && { pageprops }), ...(views && { pageviews: views }) } } } });
+/** A Wikipedia search reply for one article. */
+const article = (title, { extract } = {}) => () => res(200, { query: { pages: { 1: { title, ...(extract && { extract }) } } } });
 const chatTier = (name, tier) => () => chat(JSON.stringify({ valid: true, name, tier }));
 
-test('page views refine the model\'s tier', async () => {
-  // 3 views a day is about 90 a month: tier 5, so a model tier of 1 is nudged to 2.
-  const { judge } = make({ chat: chatTier('Instagram', 1), wiki: article('Instagram', { views: daily(3) }) });
-  assert.deepEqual(await judge(prompt, 'instagram'), { valid: true, name: 'Instagram', tier: 2 });
-});
-
-test('page views are ignored for a disambiguation page, a mismatched title, missing data, or an API error', async () => {
-  const unchanged = { valid: true, name: 'Instagram', tier: 1 };
-  for (const wiki of [
-    article('Instagram (disambiguation)', { views: daily(3), pageprops: { disambiguation: '' } }),
-    article('Banana', { views: daily(3) }),
-    article('Instagram'),
-    article('Instagram', { views: daily(3, 3) }),
-    () => res(429, {}),
-    () => res(200, { query: {} }),
-  ]) {
-    const { judge } = make({ chat: chatTier('Instagram', 1), wiki });
-    assert.deepEqual(await judge(prompt, 'instagram'), unchanged);
-  }
-});
-
-test('a Wikipedia-only verdict gets the page-view tier', async () => {
-  // 333 views a day is about 10,000 a month: tier 4.
-  const wiki = article('Euclidean algorithm', { views: daily(333), extract: 'In mathematics, the Euclidean algorithm is a method.' });
-  const { judge } = make({ wiki }, {});
-  assert.deepEqual(await judge(prompt, 'euclidean algorithm'), { valid: true, name: 'Euclidean algorithm', tier: 4 });
-});
-
-test('the page-view lookup happens once per answer', async () => {
-  const { net, judge } = make({ chat: chatTier('Instagram', 1), wiki: article('Instagram', { views: daily(3) }) });
-  await judge(prompt, 'instagram');
-  await judge(prompt, 'Instagram');
-  assert.equal(net.count('wiki'), 1);
-});
-
-test('a joke answer skips the page-view lookup', async () => {
-  const { net, judge } = make({ chat: () => chat('{"valid":true,"name":"Rm","tier":1,"joke":true}'), wiki: article('Rm', { views: daily(3) }) });
-  await judge(prompt, 'rm');
+// Page views misrank tiers (11 of 20 known answers, mostly as too rare; Firebase: 3,900 a month, tier 2), so the model's tier must stand.
+test('the model\'s tier stands, and no page views are fetched', async () => {
+  const { judge, net } = make({ chat: chatTier('Firebase', 2), wiki: article('Firebase Cloud Messaging') });
+  assert.deepEqual(await judge(prompt, 'firebase'), { valid: true, name: 'Firebase', tier: 2 });
   assert.equal(net.count('wiki'), 0);
+});
+
+test('a Wikipedia-only verdict is unrated', async () => {
+  const wiki = article('Euclidean algorithm', { extract: 'In mathematics, the Euclidean algorithm is a method.' });
+  const { judge } = make({ wiki }, {});
+  assert.deepEqual(await judge(prompt, 'euclidean algorithm'), { valid: true, name: 'Euclidean algorithm' });
 });
 
 test('an invalid verdict is cached too', async () => {
@@ -211,4 +166,78 @@ test('a guess that tries to give orders cannot change the verdict', async () => 
 test('an over-long or non-string name is unavailable', async () => {
   const { judge } = make({ chat: () => chat(JSON.stringify({ valid: true, name: 'x'.repeat(200) })) });
   assert.deepEqual(await judge(prompt, 'a thing'), { unavailable: true });
+});
+
+test('a misspelling comes back as a suggestion, and the verdict is cached', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": false, "suggestion": "Euclid"}') });
+  assert.deepEqual(await judge(prompt, 'euclud'), { valid: false, suggestion: 'Euclid' });
+  assert.deepEqual(await judge(prompt, 'euclud'), { valid: false, suggestion: 'Euclid' });
+  assert.equal(net.count('chat'), 1);
+});
+
+test('a "misspelling" whose suggestion is the guess itself goes to the next model', async () => {
+  const replies = ['{"valid": false, "suggestion": "cherry-pick"}', '{"valid": true, "name": "cherry-pick", "tier": 3}'];
+  const { judge, net } = make({ chat: () => chat(replies.shift()) }, { ...env, JUDGE_MODEL: 'm1,m2' });
+  assert.deepEqual(await judge(prompt, 'cherry pick'), { valid: true, name: 'cherry-pick', tier: 3 });
+  assert.equal(net.count('chat'), 2);
+});
+
+test('a suggestion that only adds words to a correct guess goes to the next model', async () => {
+  for (const [guess, suggestion] of [['.NET', '.NET Framework'], ['Dijkstra', "Dijkstra's algorithm"], ['cherry pick', 'cherry-pick']]) {
+    const replies = [JSON.stringify({ valid: false, suggestion }), JSON.stringify({ valid: true, name: guess, tier: 2 })];
+    const { judge } = make({ chat: () => chat(replies.shift()) }, { ...env, JUDGE_MODEL: 'm1,m2' });
+    assert.deepEqual(await judge(prompt, guess), { valid: true, name: guess, tier: 2 }, guess);
+  }
+});
+
+test('a real misspelling keeps its suggestion, even when it is a prefix', async () => {
+  for (const [guess, suggestion] of [['rebas', 'rebase'], ['scikit-lern', 'scikit-learn']]) {
+    const { judge } = make({ chat: () => chat(JSON.stringify({ valid: false, suggestion })) });
+    assert.deepEqual(await judge(prompt, guess), { valid: false, suggestion }, guess);
+  }
+});
+
+test('a suggestion that is not a usable name is ignored', async () => {
+  for (const suggestion of ['', 7, 'x'.repeat(81)]) {
+    const { judge } = make({ chat: () => chat(JSON.stringify({ valid: false, suggestion })) });
+    assert.deepEqual(await judge(prompt, 'euclud'), { valid: false }, String(suggestion));
+  }
+});
+
+test('the judge is told to use the shortest common name', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "Rebase", "tier": 2}') });
+  await judge(prompt, 'git rebase');
+  const system = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body).messages[0].content;
+  assert.match(system, /shortest common name/);
+  assert.match(system, /"rebase", not "git rebase"/);
+  assert.match(system, /"Dijkstra", not "Dijkstra's algorithm"/);
+});
+
+test('the judge sees the names players already gave and is told to reuse one', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "JavaScript", "tier": 1}') });
+  await judge(prompt, 'js', { n: 0 }, ['JavaScript', 'Python']);
+  const body = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body);
+  assert.deepEqual(JSON.parse(body.messages[1].content).known, ['JavaScript', 'Python']);
+  assert.match(body.messages[0].content, /"known"/);
+});
+
+test('with no names given yet the request carries none', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "JavaScript", "tier": 1}') });
+  await judge(prompt, 'js');
+  const body = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body);
+  assert.equal(JSON.parse(body.messages[1].content).known, undefined);
+});
+
+test('the judge stops at the daily cap and the count survives a restart', async () => {
+  const db = openDb(':memory:');
+  const net = network({ chat: () => chat('{"valid": true, "name": "X", "tier": 2}'), wiki: () => res(200, {}) });
+  const capped = { ...env, JUDGE_DAILY_CAP: '2' };
+  const judge = createJudge({ db, fetcher: net.fetcher, env: capped, now: () => 1_000_000 });
+  await judge(prompt, 'one');
+  await judge(prompt, 'two');
+  assert.deepEqual(await judge(prompt, 'three'), { unavailable: true, capped: true });
+  assert.equal((await judge(prompt, 'one')).valid, true, 'cached answers still work');
+  const again = createJudge({ db, fetcher: net.fetcher, env: capped, now: () => 1_000_000 });
+  assert.deepEqual(await again(prompt, 'four'), { unavailable: true, capped: true });
+  assert.deepEqual(again.usage(), { used: 2, cap: 2 });
 });
