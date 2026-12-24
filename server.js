@@ -9,6 +9,7 @@ const FILES = {
   '/app.js': ['public/app.js', 'text/javascript'],
   '/stats.js': ['public/stats.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],
+  '/rise.js': ['public/rise.js', 'text/javascript'],
 };
 
 export function createApp(game) {

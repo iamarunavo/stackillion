@@ -1,8 +1,10 @@
 // Draws the scene and talks to the server. Answer lists never reach this file.
 import { drawDuck, isDecember } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory } from './stats.js';
+import { riseFor, liftAt } from './rise.js';
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
+const gv = $('glow'), gl = gv.getContext('2d');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const COLORS = ['#e8685a', '#3fb6a8', '#f2b84b', '#8e7cc3', '#5b8fd9', '#e58fb0', '#7fbf6a'];
 const SQUARES = ['⬛', '🟦', '🟪', '🟩', '🟨', '🟧', '🟥']; // missed, then common to rare
@@ -12,7 +14,7 @@ const TIERS = ['Miss', 'Boilerplate', 'Too clever', 'Stack Overflow', 'Side proj
 const METRES_PER_POINT = 10; // Krillion's depth column is also 10 m a point
 const metresText = n => `${Math.round(n).toLocaleString('en')} m`;
 let metres = 0, shownMetres = 0, lastMetres = -1;
-let W, H, S, blocks = [], bits = [], cam = 0, shake = 0, pan = null;
+let W, H, S, blocks = [], bits = [], cam = 0, shake = 0, pan = null, rise = null, lift = 0, liftSpeed = 0;
 let id, date, score = 0, left = 0, deadline = 0, ticking = null, busy = false, total = 7, run = 0;
 let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, view = null;
 const HAT = isDecember() ? 'santa' : 'none'; // Ducky wears a Santa hat in December
@@ -22,6 +24,8 @@ function size() {
   S = innerWidth < 700 ? 3 : 4;
   W = cv.width = Math.ceil(innerWidth / S);
   H = cv.height = Math.ceil(innerHeight / S);
+  gv.width = W;
+  gv.height = H;
 }
 addEventListener('resize', size);
 size();
@@ -29,6 +33,18 @@ size();
 const rnd = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
 const mix = (a, b, k) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - k) + parseInt(b.substr(j, 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); };
+const glowRect = (x, y, w, h, c, strength = 1) => {
+  R(x, y, w, h, c);
+  gl.globalAlpha = g.globalAlpha * strength;
+  gl.fillStyle = c;
+  const grow = w <= 3 && h <= 3 ? 1 : 0;
+  gl.fillRect((x | 0) - grow, (y | 0) - grow, (w | 0) + 2 * grow, (h | 0) + 2 * grow);
+};
+function glowingDuck(x, y, scale, options) {
+  drawDuck(g, x, y, scale, options);
+  gl.globalAlpha = .2;
+  drawDuck(gl, x, y, scale, options);
+}
 const towerH = () => blocks.reduce((s, b) => s + b.h, 0);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -69,6 +85,8 @@ function fall(b) {
     pulse = performance.now();
     b.v = -2;
     shake = b.pts >= 70 ? 14 : 7;
+    const climb = still ? null : riseFor(b.pts, H);
+    if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
     dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
     if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
     if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
@@ -100,7 +118,7 @@ function packets(w, n) {
       const d = head - i;
       if (d < 0 || d > length) continue;
       const x = d <= w.len ? w.x + d : w.x + w.len, y = d <= w.len ? w.y : w.y + (d - w.len);
-      R(x, y, i ? 1 : 2, i ? 1 : 2, colour + TAIL[i]);
+      glowRect(x, y, i ? 1 : 2, i ? 1 : 2, colour + TAIL[i]);
     }
   }
 }
@@ -117,30 +135,41 @@ function draw(ms) {
     const k = Math.min(1, Math.max(0, (ms - pan.start - 600) / 1800));
     cam = pan.from * (1 - k * k * (3 - 2 * k));
   } else cam += still ? follow - cam : (follow - cam) * .07;
+  const wasLift = lift;
+  lift = rise ? liftAt(rise, ms - rise.start) : 0;
+  liftSpeed = lift - wasLift;
+  const camera = cam + lift;
 
   // Sky: dusk near the ground, space as the tower grows.
-  const up = Math.min(1, cam / Math.max(90, H * .55));
+  const up = Math.min(1, camera / Math.max(90, H * .55));
   const stops = [['#2b2a5c', '#05061a'], ['#8a5a8c', '#10133a'], ['#e8907a', '#232a66'], ['#f7c98b', '#4a4f8f']];
   g.setTransform(1, 0, 0, 1, 0, 0);
   for (let n = 0; n < 16; n++) {
     const p = n / 15 * 3, j = Math.min(2, p | 0);
     R(0, n * H / 16, W, H / 16 + 1, mix(mix(stops[j][0], stops[j + 1][0], p - j), mix(stops[j][1], stops[j + 1][1], p - j), up));
   }
-  if (shake > .5) { g.setTransform(1, 0, 0, 1, (Math.random() - .5) * shake / 2, (Math.random() - .5) * shake / 2); shake *= .85; }
+  gl.setTransform(1, 0, 0, 1, 0, 0);
+  gl.clearRect(0, 0, W, H);
+  if (shake > .5) {
+    const sx = (Math.random() - .5) * shake / 2, sy = (Math.random() - .5) * shake / 2;
+    g.setTransform(1, 0, 0, 1, sx, sy);
+    gl.setTransform(1, 0, 0, 1, sx, sy);
+    shake *= .85;
+  }
   for (let n = 0; n < 90; n++) {
     const y = rnd(n + 9) * H * (.25 + up * .75);
-    if (rnd(n + 3) < .2 + up) R(rnd(n) * W, y, 1, 1, '#fff8e0');
+    if (rnd(n + 3) < .2 + up) glowRect(rnd(n) * W, y, 1, 1, '#fff8e0', .8);
   }
   // Circuit-board grid replaces the moon: it fades in as the tower climbs into space.
   if (up > .05) {
     g.globalAlpha = .35 * up;
-    const cy = ground - H * .5 + cam * .35;
+    const cy = ground - H * .5 + camera * .35;
     for (let n = 0; n < 7; n++) {
       const { x: x0, y, len, jog } = skyWire(n, cy);
-      R(x0, y, len, 1, '#3fb6a8');
-      R(x0 + len, y, 1, jog, '#3fb6a8');
-      R(x0 + len - 1, y + jog, 3, 3, '#6fd8e8');
-      R(x0 - 2, y - 1, 3, 3, '#6fd8e8');
+      glowRect(x0, y, len, 1, '#3fb6a8', .8);
+      glowRect(x0 + len, y, 1, jog, '#3fb6a8', .8);
+      glowRect(x0 + len - 1, y + jog, 3, 3, '#6fd8e8', .8);
+      glowRect(x0 - 2, y - 1, 3, 3, '#6fd8e8', .8);
     }
     g.globalAlpha = Math.min(1, up * 1.6);
     for (let n = 0; n < 7; n++) if (rnd(n + 77) < .35 + up * .65) packets(skyWire(n, cy), n);
@@ -149,25 +178,25 @@ function draw(ms) {
   // Binary clouds: rows of drifting 0s and 1s.
   for (let n = 0; n < 5; n++) {
     const x0 = (rnd(n + 40) * W + (still ? 0 : ms / (260 + n * 70))) % (W + 60) - 30;
-    const y = (rnd(n + 50) * H * 1.6 + cam * .6) % (H * 1.2) - 20;
+    const y = (rnd(n + 50) * H * 1.6 + camera * .6) % (H * 1.2) - 20;
     for (let k = 0; k < 6; k++) bit(x0 + k * 5, y, rnd(n * 9 + k) < .5 ? 0 : 1, '#ffffff44');
   }
   // Server-rack towers, far then near. LEDs blink; static under reduced motion.
   [['#3b3566', .55, 14, 30], ['#1f2150', .8, 10, 22]].forEach(([c, par, w, h], layer) => {
     for (let x = 0, n = 0; x < W; x += w + 1, n++) {
-      const bh = h + rnd(n + layer * 99) * h * 1.4, y = ground - bh + cam * par;
+      const bh = h + rnd(n + layer * 99) * h * 1.4, y = ground - bh + camera * par;
       R(x, y, w, bh + 4, c);
       for (let ry = y + 4; ry < y + bh; ry += 4) R(x + 1, ry, w - 2, 1, '#00000040');
       for (let ry = y + 3, k = 0; ry < y + bh - 3; ry += 4, k++) {
         const r = rnd(n * 31 + k * 7 + layer * 5);
-        const on = still ? r < .7 : Math.sin(ms / (180 + r * 700) + r * 40) > -.25;
-        if (r < .8) R(x + 2, ry, 2, 2, on ? LED[(r * 40 | 0) % 4] : '#00000066');
+        const on = still ? r < .7 : r < .45 || Math.sin(ms / (900 + r * 2600) + r * 40) > -.25;
+        if (r < .8) (on ? glowRect : R)(x + 2, ry, 2, 2, on ? LED[(r * 40 | 0) % 4] : '#00000066');
         if (r > .3 && w > 10) R(x + w - 5, ry, 3, 1, on ? '#ffffff33' : '#ffffff14');
       }
       const roof = rnd(n + 7 + layer * 50);
       if (roof > .78) { // cell mast with a red beacon
         R(x + w / 2, y - 9, 1, 9, '#5a5a8a');
-        if (still || Math.sin(ms / 400 + n) > 0) R(x + w / 2 - 1, y - 11, 3, 2, '#e8685a');
+        if (still || Math.sin(ms / 900 + n) > 0) glowRect(x + w / 2 - 1, y - 11, 3, 2, '#e8685a');
       } else if (roof < .18) { // satellite dish
         R(x + 2, y - 4, 6, 1, '#8a8ab5');
         R(x + 3, y - 3, 4, 1, '#8a8ab5');
@@ -175,15 +204,15 @@ function draw(ms) {
       }
     }
   });
-  const gy = ground + cam;
+  const gy = ground + camera;
   R(-8, gy, W + 16, H, '#1d2140');
-  R(-8, gy, W + 16, 3, '#3fb6a8');
+  glowRect(-8, gy, W + 16, 3, '#3fb6a8', .8);
   // PCB traces with solder pads in the ground.
   for (let n = 0; n < 24; n++) {
     const { x: px, y: py, len, jog } = groundWire(n, gy);
     R(px, py, len, 1, '#2d5a73');
     R(px + len, py, 1, jog, '#2d5a73');
-    R(px + len - 1, py + jog, 3, 3, '#3fb6a8aa');
+    glowRect(px + len - 1, py + jog, 3, 3, '#3fb6a8aa');
     R(px - 1, py - 1, 3, 3, '#3fb6a855');
   }
   for (let n = 0; n < 24; n++) packets(groundWire(n, gy), n + 100);
@@ -192,18 +221,27 @@ function draw(ms) {
   if (!still && age < 1300) {
     const reach = age * .14;
     g.globalAlpha = 1 - age / 1300;
-    R(W / 2 + reach - 5, gy, 10, 3, '#d9fbff');
-    R(W / 2 - reach - 5, gy, 10, 3, '#d9fbff');
+    glowRect(W / 2 + reach - 5, gy, 10, 3, '#d9fbff');
+    glowRect(W / 2 - reach - 5, gy, 10, 3, '#d9fbff');
     for (let n = 0; n < 24; n++) {
       const w = groundWire(n, gy);
-      if (Math.abs(Math.abs(w.x + w.len / 2 - W / 2) - reach) < 14) { R(w.x, w.y, w.len, 1, '#aef3ff'); R(w.x + w.len - 1, w.y + w.jog, 3, 3, '#ffffff'); }
+      if (Math.abs(Math.abs(w.x + w.len / 2 - W / 2) - reach) < 14) { glowRect(w.x, w.y, w.len, 1, '#aef3ff'); glowRect(w.x + w.len - 1, w.y + w.jog, 3, 3, '#ffffff'); }
     }
     g.globalAlpha = 1;
   }
 
+  if (rise && rise.px >= 4) {
+    const climbed = Math.min(1, Math.max(0, (ms - rise.start) / rise.ms)), strength = Math.min(1, rise.px / 40);
+    g.globalAlpha = Math.sin(Math.PI * climbed) * strength;
+    for (let y = gy % 16; y < H; y += 16) glowRect(0, y, Math.round((gy - y) / 16) % 4 ? 5 : 10, 1, '#6fd8e8', .8);
+    g.globalAlpha = Math.min(1, Math.abs(liftSpeed) / 5) * strength * .8;
+    for (let n = 0; n < 16; n++) glowRect(rnd(n * 5 + 3) * W, (rnd(n + 40) * H + camera * 1.6) % H, 1, 6 + Math.abs(liftSpeed) * 5, '#d9fbff', .8);
+    g.globalAlpha = 1;
+  }
+
   const bw = Math.min(64, W * .42 | 0), x = (W - bw) / 2 | 0;
-  R(x - 8, gy - 4, bw + 16, 4, '#f6ead0');
-  if (!$('title').hidden) drawDuck(g, W / 2 - 16, gy - 4 - 28, 2, { hat: HAT, ms, still });
+  glowRect(x - 8, gy - 4, bw + 16, 4, '#f6ead0', .4);
+  if (!$('title').hidden) glowingDuck(W / 2 - 16, gy - 4 - 28, 2, { hat: HAT, ms, still });
   let top = gy - 4;
   for (const b of blocks) {
     top -= b.h;
@@ -211,8 +249,9 @@ function draw(ms) {
     fall(b);
     const y = top - b.drop;
     R(x - 1, y - 1, bw + 2, b.h + 1, '#161a33');
-    R(x, y, bw, b.h - 1, b.c);
-    R(x, y, bw, 2, '#ffffff66');
+    if (b.pts) gl.clearRect(x - 1, y - 1, bw + 2, b.h + 1);
+    (b.pts ? glowRect : R)(x, y, bw, b.h - 1, b.c, .35);
+    (b.pts ? glowRect : R)(x, y, bw, 2, '#ffffff66', .8);
     R(x + bw - 6, y, 6, b.h - 1, '#00000033');
     for (let rx = x + 6; rx < x + bw - 10; rx += 7) R(rx, y + 4, 2, Math.max(0, b.h - 9), '#00000026');
     // Labels are HTML so long package names stay readable.
@@ -227,23 +266,29 @@ function draw(ms) {
 
   // Height counts up only once a block has landed.
   metres = blocks.reduce((s, b) => s + (b.hit ? b.pts * METRES_PER_POINT : 0), 0);
-  shownMetres = still || Math.abs(metres - shownMetres) < .5 ? metres : shownMetres + (metres - shownMetres) * .12;
+  if (rise && ms - rise.start < rise.ms) {
+    const left = 1 - Math.max(0, ms - rise.start) / rise.ms;
+    shownMetres = rise.from + (metres - rise.from) * (1 - left ** 3);
+  } else {
+    rise = null;
+    shownMetres = still || Math.abs(metres - shownMetres) < .5 ? metres : shownMetres + (metres - shownMetres) * .12;
+  }
   if (Math.round(shownMetres) !== lastMetres) hud();
 
   bits = bits.filter(p => --p.life > 0);
   for (const p of bits) {
     p.x += p.vx; p.y += p.vy; p.vy += .07;
-    R(p.x, p.y, 2, 2, p.c);
+    glowRect(p.x, p.y, 2, 2, p.c);
   }
   if (open) {
     const hx = W / 2 + (still ? 0 : Math.sin(ms / 700) * 10), hy = Math.max(14, top - 30);
-    R(hx, 0, 1, hy, '#f6ead0');
-    R(hx - 5, hy, 11, 2, '#f6ead0');
-    R(hx - 5, hy + 2, 2, 4, '#f6ead0');
-    R(hx + 4, hy + 2, 2, 4, '#f6ead0');
+    glowRect(hx, 0, 1, hy, '#f6ead0', .5);
+    glowRect(hx - 5, hy, 11, 2, '#f6ead0', .5);
+    glowRect(hx - 5, hy + 2, 2, 4, '#f6ead0', .5);
+    glowRect(hx + 4, hy + 2, 2, 4, '#f6ead0', .5);
     // Ducky rides the crane hook and reacts to each answer.
     const state = ms < mood.until ? mood.state : left > 0 && left <= 5 && !busy ? 'worried' : 'idle';
-    drawDuck(g, hx - 8, hy - 14, 1, { state, hat: HAT, ms, still });
+    glowingDuck(hx - 8, hy - 14, 1, { state, hat: HAT, ms, still });
   }
   if (view) drawEnd(ms);
   requestAnimationFrame(draw);
@@ -300,7 +345,7 @@ function addBlock(name, pts) {
   $('tags').append(tag);
   blocks.push({
     name, pts, tag, shown: 0, c: pts ? COLORS[blocks.length % COLORS.length] : '#666a85',
-    h: pts ? 8 + Math.round(pts * .24) : 4, y: 0,
+    h: pts ? 10 + Math.round(pts * .34) : 4, y: 0,
     drop: still ? 0 : 90, v: 0, hit: false, settled: false,
   });
 }
@@ -500,7 +545,7 @@ async function begin() {
   run++;
   stopClock();
   for (const b of blocks) b.tag.remove();
-  blocks = []; bits = []; score = 0; pan = null; cam = 0; metres = shownMetres = 0; view = null;
+  blocks = []; bits = []; score = 0; pan = null; cam = 0; rise = null; lift = 0; metres = shownMetres = 0; view = null;
   mood = { state: 'idle', until: 0 };
   $('title').hidden = $('start').hidden = $('end').hidden = true;
   $('card').hidden = $('dock').hidden = false;
