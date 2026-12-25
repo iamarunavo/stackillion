@@ -126,15 +126,20 @@ test('topics get twists by how broad they are', () => {
   const pool = buildPool().filter(p => p.kind === 'open');
   const of = template => pool.filter(p => p.template === template);
   const qualifiers = template => of(template).filter(p => !p.letter && !p.rule && !p.id.endsWith(':any'));
-  assert.ok(of('hardware').every(p => !p.letter && !p.rule), 'hardware has no letter or spelling twists');
-  assert.ok(qualifiers('hardware').length >= 4);
+  for (const [template, least] of [['hardware', 4], ['gadget', 4], ['retro', 3], ['editor', 2]]) {
+    assert.ok(of(template).every(p => !p.letter && !p.rule), `${template} has no letter or spelling twists`);
+    assert.ok(qualifiers(template).length >= least, `${template} has at least ${least} qualifiers`);
+  }
   assert.ok(qualifiers('git').length >= 3);
   assert.ok(qualifiers('linux').length >= 4);
-  for (const template of ['git', 'linux', 'extension', 'editor', 'protocol', 'htmltag', 'framework', 'database']) {
+  for (const template of ['git', 'linux', 'extension', 'protocol', 'htmltag', 'framework', 'database', 'tools', 'acronym', 'social', 'jargon']) {
     assert.ok(of(template).some(p => p.letter), `${template} keeps starting letters`);
     assert.ok(of(template).every(p => !p.rule), `${template} has no spelling twists`);
   }
-  for (const template of ['app', 'videogame', 'company', 'concept', 'ai', 'founder', 'gadget', 'retro', 'language', 'algorithm', 'cloud']) {
+  for (const template of ['tools', 'acronym', 'social', 'jargon']) {
+    assert.ok(qualifiers(template).length >= 2, `${template} has at least 2 qualifiers`);
+  }
+  for (const template of ['app', 'videogame', 'company', 'concept', 'ai', 'founder', 'language', 'algorithm', 'cloud']) {
     assert.ok(of(template).some(p => p.rule), `${template} keeps spelling twists`);
   }
 });
@@ -363,7 +368,7 @@ test('days never use a banned prompt or one that failed the depth check', () => 
   const pool = buildPool();
   const banned = pool.filter(p => p.template === 'videogame').map(p => p.id);
   const { game, db } = setup({ banned });
-  const low = db.prepare('INSERT INTO depth (prompt_id, agreed, easy, mid, rare, at) VALUES (?, 3, 1, 1, 1, 0)');
+  const low = db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/m1,gemini/m2', 1, 0)");
   for (const p of pool.filter(p => p.template === 'app')) low.run(p.id);
   const used = game.dayPrompts('2027-03-01').concat(game.dayPrompts('2027-03-10'));
   assert.ok(used.every(p => p.template !== 'videogame' && p.template !== 'app'));
@@ -425,4 +430,12 @@ test('each day gets a stack number counted from launch', () => {
   assert.equal(numberOn('2026-12-25T10:00:00Z'), 2);
   assert.equal(numberOn('2027-03-01T12:00:00Z'), 68);
   assert.equal(numberOn('2026-12-01T10:00:00Z'), 1, 'before launch it still shows the first day');
+});
+
+test('product topics name answers by product line', () => {
+  const pool = buildPool();
+  const products = new Set(['gadget', 'retro', 'console']);
+  const lined = pool.filter(p => products.has(p.template));
+  assert.ok(lined.length >= 3 && lined.every(p => p.lines === true));
+  assert.ok(pool.filter(p => !products.has(p.template)).every(p => !('lines' in p)));
 });

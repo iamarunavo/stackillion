@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { depthOf, deepEnough, createVetter } from '../lib/depth.js';
 import { createBudget } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
-import { buildPool, pickDay } from '../lib/prompts.js';
+import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
 
 const names = (...pairs) => pairs.map(([name, tier]) => ({ name, tier }));
 
@@ -31,13 +35,17 @@ test('the day generator avoids prompts it is told to, but never runs out', () =>
   assert.equal(pickDay('2027-01-01', pool, new Set(), everything).length, 7);
 });
 
-const fakeLlm = (...lists) => ({ configured: true, providers: ['judge', 'gemini'], askEach: async () => lists.map(value => ({ value })) });
+const fakeLlm = (...lists) => ({
+  configured: true,
+  providers: ['judge', 'gemini'],
+  askEach: async () => lists.map((value, i) => ({ value, provider: ['judge', 'gemini'][i], model: `m${i + 1}` })),
+});
 const deep = Array.from({ length: 14 }, (_, i) => ({ name: `Answer ${i}`, tier: 1 + (i % 5) }));
 
 test('the vetter scores upcoming prompts first and stores the result', async () => {
   const db = openDb(':memory:');
   const pool = buildPool();
-  const target = pool.filter(p => p.kind === 'open').at(-1);
+  const target = pool.filter(p => p.kind === 'open' && !p.letter && !p.rule).at(-1);
   db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([target]));
   const budget = createBudget({ db, now: () => Date.parse('2027-01-01T10:00:00Z'), cap: 100 });
   const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget, pool, now: () => Date.parse('2027-01-01T10:00:00Z') });
@@ -77,4 +85,71 @@ test('a prompt whose vetting fails is set aside, so one bad reply cannot stall t
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM depth').get().n, 1);
   const [first, second] = buildPool().filter(p => p.kind === 'open');
   assert.equal(db.prepare('SELECT prompt_id FROM depth').get().prompt_id, second.id, `${first.id} was set aside`);
+});
+
+test('the vetter records which models answered', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = buildPool().filter(p => p.kind === 'open');
+  const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget: createBudget({ db, cap: 100 }), pool: [prompt] });
+  assert.equal(await vetter.vetNext(), 'vetted');
+  const row = db.prepare('SELECT models, tries FROM depth WHERE prompt_id = ?').get(prompt.id);
+  assert.deepEqual({ ...row }, { models: 'judge/m1,gemini/m2', tries: 1 });
+});
+
+test('a depth table without models is dropped once, then kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stackillion-depth-'));
+  const file = join(dir, 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec('CREATE TABLE depth (prompt_id TEXT PRIMARY KEY, agreed INTEGER NOT NULL, easy INTEGER NOT NULL, mid INTEGER NOT NULL, rare INTEGER NOT NULL, at INTEGER NOT NULL)');
+  old.prepare('INSERT INTO depth VALUES (?, 1, 1, 0, 0, 0)').run('app:has-l');
+  old.close();
+  let db = openDb(file);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM depth').get().n, 0, 'scores without models are gone');
+  db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES ('app:has-l', 11, 4, 4, 3, 'judge/m1,gemini/m2', 1, 0)").run();
+  db.close();
+  db = openDb(file);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM depth').get().n, 1, 'scores with models survive a restart');
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a failing prompt is rescored once after a day, keeping the better score', async () => {
+  const t0 = Date.parse('2027-01-01T10:00:00Z');
+  const hours = n => t0 + n * 3_600_000;
+  const [prompt] = buildPool().filter(p => p.kind === 'open');
+  const start = (...lists) => {
+    const db = openDb(':memory:');
+    db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([prompt]));
+    db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/old,gemini/old', 1, ?)").run(prompt.id, t0);
+    const clock = { now: hours(1) };
+    const now = () => clock.now;
+    const vetter = createVetter({ db, llm: fakeLlm(...lists), budget: createBudget({ db, cap: 100, now }), pool: [prompt], now });
+    const row = () => ({ ...db.prepare('SELECT agreed, models, tries FROM depth WHERE prompt_id = ?').get(prompt.id) });
+    return { vetter, clock, row };
+  };
+
+  const better = start(deep, deep);
+  assert.equal(await better.vetter.vetNext(), 'done', 'not within a day of the first try');
+  better.clock.now = hours(25);
+  assert.equal(await better.vetter.vetNext(), 'vetted');
+  assert.deepEqual(better.row(), { agreed: 14, models: 'judge/m1,gemini/m2', tries: 2 });
+
+  const worse = start(deep.slice(0, 1), deep.slice(0, 1));
+  worse.clock.now = hours(25);
+  assert.equal(await worse.vetter.vetNext(), 'vetted');
+  assert.deepEqual(worse.row(), { agreed: 3, models: 'judge/old,gemini/old', tries: 2 }, 'a worse rescore keeps the stored score');
+  worse.clock.now = hours(50);
+  assert.equal(await worse.vetter.vetNext(), 'done', 'two failures and it stays hidden');
+});
+
+test('the vetter tells product prompts to list product lines, other prompts not', async () => {
+  const sent = [];
+  const llm = { providers: ['judge', 'gemini'], askEach: async messages => { sent.push(messages[0].content); return [{ value: deep }, { value: deep }]; } };
+  const pool = buildPool();
+  for (const prompt of [pool.find(p => p.template === 'gadget'), pool.find(p => p.template === 'language')]) {
+    const db = openDb(':memory:');
+    assert.equal(await createVetter({ db, llm, budget: createBudget({ db, cap: 100 }), pool: [prompt] }).vetNext(), 'vetted');
+  }
+  assert.ok(sent[0].includes(PRODUCT_LINES));
+  assert.ok(!sent[1].includes(PRODUCT_LINES));
 });
