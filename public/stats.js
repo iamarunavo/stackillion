@@ -5,8 +5,8 @@ export const RANKS = [
   { min: 0, name: 'Boilerplate', hat: 'none', verdict: 'The answers everyone gives. Plenty of stack left to climb.' },
   { min: 151, name: 'Stack Overflow', hat: 'hardhat', verdict: 'Top-voted territory. You know your way around the accepted answers.' },
   { min: 251, name: 'Side project', hat: 'headset', verdict: 'Rare. These live past the front page. Nice.' },
-  { min: 351, name: 'Deep cut', hat: 'shades', verdict: 'Seriously obscure. Few people have even heard of these.' },
-  { min: 450, name: '1 in a million', hat: 'crown', verdict: 'Absurd. You know things nobody posts about.' },
+  { min: 351, name: 'Legacy code', hat: 'shades', verdict: 'Seriously obscure. Few people have even heard of these.' },
+  { min: 450, name: '1 in a stackillion', hat: 'crown', verdict: 'Absurd. You know things nobody posts about.' },
 ];
 
 export function rankFor(score) {
@@ -56,5 +56,5 @@ export function cleanHistory(raw) {
   return clean;
 }
 
-/** A block's tier, from 0 for a miss and 1 for Boilerplate up to 6 for "1 in a million". 2 is the "too clever" joke answer. */
+/** A block's tier, from 0 for a miss and 1 for Boilerplate up to 6 for "1 in a stackillion". 2 is the "too clever" joke answer. */
 export const rarity = pts => !pts ? 0 : pts >= 92 ? 6 : pts >= 72 ? 5 : pts >= 45 ? 4 : pts >= 22 ? 3 : pts >= 12 ? 2 : 1;
