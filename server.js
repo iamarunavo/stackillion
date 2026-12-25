@@ -14,6 +14,7 @@ const FILES = {
   '/stats.js': ['public/stats.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],
   '/rise.js': ['public/rise.js', 'text/javascript'],
+  '/sound.js': ['public/sound.js', 'text/javascript'],
 };
 
 const MINUTE = 60_000, DAY = 86_400_000;

@@ -93,3 +93,34 @@ test('bright parts of the scene are drawn into the glow layer', async ({ page })
   });
   expect(lit, 'the glow canvas is empty or missing').toBe(true);
 });
+
+test('the sound button mutes the game, keeps typing in the answer box, and is remembered', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sounds = 0;
+    for (const name of ['createOscillator', 'createBufferSource']) {
+      const make = AudioContext.prototype[name];
+      AudioContext.prototype[name] = function () { window.sounds++; return make.call(this); };
+    }
+  });
+  const sounds = () => page.evaluate(() => window.sounds);
+  await page.goto('/');
+  const button = page.locator('#sound'), prompt = page.locator('#q');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#start').click();
+  await expect(prompt).not.toBeEmpty();
+  await expect.poll(sounds, { message: 'Start made no sound' }).toBeGreaterThan(0);
+
+  await page.locator('#a').fill('ab');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.type('c');
+  await expect(page.locator('#a'), 'typing after the sound button must reach the answer box').toHaveValue('abc');
+
+  const before = await sounds(), text = await prompt.textContent();
+  await page.locator('#skip').click();
+  await expect(prompt).not.toHaveText(text, { timeout: 8000 });
+  expect(await sounds(), 'a muted miss and prompt made sound').toBe(before);
+
+  await page.reload();
+  await expect(page.locator('#sound')).toHaveAttribute('aria-pressed', 'false');
+});
