@@ -236,6 +236,7 @@ test('the judge sees rated answers and is told to rate relative to them', async 
   const body = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body);
   assert.deepEqual(JSON.parse(body.messages[1].content).rated, rated);
   assert.match(body.messages[0].content, /"rated"/);
+  assert.match(body.messages[0].content, /"known" or "rated".*use that exact name/);
 });
 
 test('with no rated answers the request carries none', async () => {
