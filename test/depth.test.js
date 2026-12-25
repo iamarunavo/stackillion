@@ -45,7 +45,7 @@ const deep = Array.from({ length: 14 }, (_, i) => ({ name: `Answer ${i}`, tier: 
 test('the vetter scores upcoming prompts first and stores the result', async () => {
   const db = openDb(':memory:');
   const pool = buildPool();
-  const target = pool.filter(p => p.kind === 'open').at(-1);
+  const target = pool.filter(p => p.kind === 'open' && !p.letter && !p.rule).at(-1);
   db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([target]));
   const budget = createBudget({ db, now: () => Date.parse('2027-01-01T10:00:00Z'), cap: 100 });
   const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget, pool, now: () => Date.parse('2027-01-01T10:00:00Z') });

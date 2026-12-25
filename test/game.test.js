@@ -126,15 +126,20 @@ test('topics get twists by how broad they are', () => {
   const pool = buildPool().filter(p => p.kind === 'open');
   const of = template => pool.filter(p => p.template === template);
   const qualifiers = template => of(template).filter(p => !p.letter && !p.rule && !p.id.endsWith(':any'));
-  assert.ok(of('hardware').every(p => !p.letter && !p.rule), 'hardware has no letter or spelling twists');
-  assert.ok(qualifiers('hardware').length >= 4);
+  for (const [template, least] of [['hardware', 4], ['gadget', 4], ['retro', 3], ['editor', 2]]) {
+    assert.ok(of(template).every(p => !p.letter && !p.rule), `${template} has no letter or spelling twists`);
+    assert.ok(qualifiers(template).length >= least, `${template} has at least ${least} qualifiers`);
+  }
   assert.ok(qualifiers('git').length >= 3);
   assert.ok(qualifiers('linux').length >= 4);
-  for (const template of ['git', 'linux', 'extension', 'editor', 'protocol', 'htmltag', 'framework', 'database']) {
+  for (const template of ['git', 'linux', 'extension', 'protocol', 'htmltag', 'framework', 'database', 'tools', 'acronym', 'social', 'jargon']) {
     assert.ok(of(template).some(p => p.letter), `${template} keeps starting letters`);
     assert.ok(of(template).every(p => !p.rule), `${template} has no spelling twists`);
   }
-  for (const template of ['app', 'videogame', 'company', 'concept', 'ai', 'founder', 'gadget', 'retro', 'language', 'algorithm', 'cloud']) {
+  for (const template of ['tools', 'acronym', 'social', 'jargon']) {
+    assert.ok(qualifiers(template).length >= 2, `${template} has at least 2 qualifiers`);
+  }
+  for (const template of ['app', 'videogame', 'company', 'concept', 'ai', 'founder', 'language', 'algorithm', 'cloud']) {
     assert.ok(of(template).some(p => p.rule), `${template} keeps spelling twists`);
   }
 });
