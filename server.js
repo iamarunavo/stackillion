@@ -6,6 +6,7 @@ import { createLimiter, createBudget, DAILY_CAP } from './lib/limits.js';
 import { createLlm } from './lib/llm.js';
 import { createVetter } from './lib/depth.js';
 import { buildPool } from './lib/prompts.js';
+import { restorePending } from './lib/restore.js';
 
 // Only these files are ever served.
 const FILES = {
@@ -74,7 +75,9 @@ export function createApp(game, { env = process.env, limiter = createLimiter() }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const db = openDb(process.env.DB_PATH || 'stackillion.db');
+  const dbPath = process.env.DB_PATH || 'stackillion.db';
+  restorePending(dbPath);
+  const db = openDb(dbPath);
   const game = createGame({ db });
   const port = Number(process.env.PORT) || 3000;
   createApp(game).listen(port, () => console.log(`Stackillion on http://localhost:${port}`));
