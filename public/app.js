@@ -1,10 +1,12 @@
 import { drawDuck, isDecember } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
+import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
 const gv = $('glow'), gl = gv.getContext('2d');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sound = createSound();
 const COLORS = ['#e8685a', '#3fb6a8', '#f2b84b', '#8e7cc3', '#5b8fd9', '#e58fb0', '#7fbf6a'];
 const SQUARES = ['⬛', '🟦', '🟪', '🟩', '🟨', '🟧', '🟥']; // missed, then common to rare
 const RARITY = ['#666a85', '#5b8fd9', '#8e7cc3', '#7fbf6a', '#f2b84b', '#ee8a3c', '#e8685a'];
@@ -86,6 +88,7 @@ function fall(b) {
     shake = b.pts >= 70 ? 14 : 7;
     const climb = still ? null : riseFor(b.pts, H);
     if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
+    sound.land(b.pts, climb ? climb.ms / 1000 : 0);
     dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
     if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
     if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
@@ -323,6 +326,7 @@ async function ask() {
   total = p.total;
   $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
   $('q').textContent = p.text;
+  if (p.index > 0) sound.prompt();
   $('msg').textContent = '';
   $('a').value = '';
   lock(false);
@@ -330,6 +334,7 @@ async function ask() {
   deadline = Date.now() + p.remaining * 1000;
   const tick = () => {
     left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (!busy) sound.clock(left);
     hud();
     if (left === 0 && !busy) giveUp('Out of time.');
   };
@@ -396,6 +401,7 @@ $('f').onsubmit = async e => {
     if (r.skipped) return await after(r, r.reason, 'missed', 0);
     if (!r.correct) {
       lock(false);
+      r.suggestion ? sound.suggest() : sound.wrong();
       reject(r.suggestion ? `Did you mean ${r.suggestion}? Press Enter to use it.` : r.reason);
       if (r.suggestion) $('a').value = r.suggestion;
       $('a').select();
@@ -424,6 +430,7 @@ function finish() {
     if (mine !== run) return;
     $('end').hidden = false;
     renderResult();
+    sound.end(rankFor(score).index, still ? 0 : 1.1);
     $('end').scrollTop = 0;
     $('copy').focus();
   }, still ? 0 : 2600);
@@ -557,6 +564,7 @@ function drawEnd(ms) {
 }
 
 async function begin() {
+  sound.start();
   run++;
   stopClock();
   for (const b of blocks) b.tag.remove();
@@ -573,6 +581,11 @@ async function begin() {
 }
 $('start').onclick = begin;
 $('again').onclick = begin;
+$('sound').setAttribute('aria-pressed', sound.on);
+$('sound').onclick = () => {
+  $('sound').setAttribute('aria-pressed', sound.toggle());
+  if (!$('dock').hidden && !busy) $('a').focus();
+};
 
 const shareText = () => `Stackillion #${stackNumber} · ${date}\n${blocks.map(b => SQUARES[rarity(b.pts)]).join('')}\n${score} pts · ${metresText(score * METRES_PER_POINT)} · ${rankFor(score).name}`;
 $('share').onclick = () => navigator.share({ text: shareText() }).catch(() => {});

@@ -78,6 +78,14 @@ button:disabled{opacity:.5;cursor:default;box-shadow:none}
 @media(max-width:1000px){#end{right:auto;left:50%;top:auto;bottom:0;transform:translateX(-50%);width:min(520px,100vw);max-height:82vh}}
 @media(prefers-reduced-motion:reduce){#end{animation:none}}
 @media(max-width:700px){:root{--glow:.7}}
+
+/* Sound toggle: bottom left on wide screens; on narrow ones top right, or just above the dock while the prompt card fills the top. */
+#sound{position:fixed;z-index:1;left:16px;bottom:16px;width:44px;height:44px;padding:0;display:grid;place-items:center;background:var(--ink);color:var(--cream);border:2px solid var(--cream);box-shadow:0 4px 0 #0006,0 0 calc(10px*var(--glow)) #f6ead040}
+#sound svg{filter:drop-shadow(0 0 calc(4px*var(--glow)) #3fb6a8cc)}
+#sound[aria-pressed="false"]{color:var(--muted)}
+#sound[aria-pressed="false"] svg{filter:none}
+#sound[aria-pressed="true"] .cross,#sound[aria-pressed="false"] .waves{display:none}
+@media(max-width:700px){#sound{left:auto;bottom:auto;top:12px;right:12px}#dock:not([hidden])~#sound{top:auto;bottom:190px}}
 </style>
 </head>
 <body>
@@ -112,6 +120,7 @@ button:disabled{opacity:.5;cursor:default;box-shadow:none}
     <p id="copied" role="status"></p>
   </div>
 </section>
+<button id="sound" type="button" aria-pressed="true" aria-label="Sound"><svg viewBox="0 0 12 9" width="24" height="18" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 3h3v3H0zM3 2h1v5H3zM4 1h1v7H4zM5 0h1v9H5z"/><path class="waves" d="M7 2h1v1H7zM8 3h1v3H8zM7 6h1v1H7zM10 1h1v1h-1zM11 2h1v5h-1zM10 7h1v1h-1z"/><path class="cross" d="M7 2h1v1H7zM11 2h1v1h-1zM8 3h1v1H8zM10 3h1v1h-1zM9 4h1v1H9zM8 5h1v1H8zM10 5h1v1h-1zM7 6h1v1H7zM11 6h1v1h-1z"/></svg></button>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
