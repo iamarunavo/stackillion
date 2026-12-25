@@ -28,7 +28,8 @@ const SLOW_DOWN = { error: 'slow down', reason: 'Slow down a little and try agai
 
 export function createApp(game, { env = process.env, limiter = createLimiter() } = {}) {
   // Behind a proxy every request comes from the proxy, so its header names the visitor; trust it only when told to.
-  const address = req => (env.TRUST_PROXY === '1' && req.headers['x-forwarded-for']?.split(',')[0].trim()) || req.socket.remoteAddress;
+  const proxyHeader = { '1': 'x-forwarded-for', fly: 'fly-client-ip' };
+  const address = req => (Object.hasOwn(proxyHeader, env.TRUST_PROXY) && req.headers[proxyHeader[env.TRUST_PROXY]]?.split(',')[0].trim()) || req.socket.remoteAddress;
   return createServer(async (req, res) => {
     const send = (status, type, body) => {
       res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });

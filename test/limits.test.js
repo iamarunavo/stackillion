@@ -53,3 +53,18 @@ test('behind a trusted proxy each forwarded address has its own limit', async t 
   assert.equal((await post('/api/start', {}, { 'x-forwarded-for': '10.0.0.1, 172.16.0.1' })).status, 429);
   assert.equal((await post('/api/start', {}, { 'x-forwarded-for': '10.0.0.2' })).status, 200);
 });
+
+test('on Fly each Fly-Client-IP has its own limit, whatever X-Forwarded-For says', async t => {
+  const { app, post } = await server({ TRUST_PROXY: 'fly' });
+  t.after(() => app.close());
+  for (let i = 0; i < 10; i++) assert.equal((await post('/api/start', {}, { 'fly-client-ip': '203.0.113.1', 'x-forwarded-for': `198.51.100.${i}` })).status, 200);
+  assert.equal((await post('/api/start', {}, { 'fly-client-ip': '203.0.113.1', 'x-forwarded-for': '198.51.100.99' })).status, 429);
+  assert.equal((await post('/api/start', {}, { 'fly-client-ip': '203.0.113.2' })).status, 200);
+});
+
+test('Fly-Client-IP is ignored unless TRUST_PROXY is fly', async t => {
+  const { app, post } = await server();
+  t.after(() => app.close());
+  for (let i = 0; i < 10; i++) assert.equal((await post('/api/start', {}, { 'fly-client-ip': `203.0.113.${i}` })).status, 200);
+  assert.equal((await post('/api/start', {}, { 'fly-client-ip': '203.0.113.99' })).status, 429);
+});

@@ -91,7 +91,8 @@ not seen get "Today's checks are used up. Come back tomorrow."
 
 Each address may start 10 rounds a minute and send 20 answers a minute and 300 a day. Other requests are capped at 120 a minute.
 Over a limit, the player sees "Slow down a little and try again." Behind a proxy, set `TRUST_PROXY=1` so the address comes from
-`X-Forwarded-For`. Without it that header is ignored, since anyone can send it.
+`X-Forwarded-For`. Without it that header is ignored, since anyone can send it. On Fly.io, `X-Forwarded-For` can carry
+addresses a visitor made up, so set `TRUST_PROXY=fly`. The address then comes from `Fly-Client-IP`, which Fly's proxy sets.
 
 ### Prompt depth
 
