@@ -439,3 +439,9 @@ test('product topics name answers by product line', () => {
   assert.ok(lined.length >= 3 && lined.every(p => p.lines === true));
   assert.ok(pool.filter(p => !products.has(p.template)).every(p => !('lines' in p)));
 });
+
+test('the database waits for a lock instead of failing at once', () => {
+  const db = openDb(':memory:');
+  const [timeout] = Object.values(db.prepare('PRAGMA busy_timeout').get());
+  assert.equal(timeout, 5000, 'a write during a snapshot would fail with "database is locked"');
+});
