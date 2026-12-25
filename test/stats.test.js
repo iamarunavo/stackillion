@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory } from '../public/stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity } from '../public/stats.js';
 import { createGame, openDb } from '../lib/game.js';
 import { createApp } from '../server.js';
 
@@ -85,4 +85,8 @@ test('the browser helper files are served', async () => {
   } finally {
     app.close();
   }
+});
+
+test('rarity puts each snapped score in its block tier, from a miss to 1 in a million', () => {
+  assert.deepEqual([0, 10, 15, 30, 60, 85, 100].map(rarity), [0, 1, 2, 3, 4, 5, 6]);
 });

@@ -1,5 +1,5 @@
 import { drawDuck, isDecember } from './duck.js';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory } from './stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
@@ -419,7 +419,6 @@ $('f').onsubmit = async e => {
 };
 $('skip').onclick = () => giveUp('Skipped.');
 
-const rarity = pts => !pts ? 0 : pts >= 92 ? 6 : pts >= 72 ? 5 : pts >= 45 ? 4 : pts >= 22 ? 3 : pts >= 12 ? 2 : 1;
 
 function finish() {
   stopClock();

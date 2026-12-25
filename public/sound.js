@@ -1,11 +1,14 @@
-// Every game sound, made in code with Web Audio. They are the B column, machine sounds, of the sound board:
-// git show chore/sound-board-prototype:public/sound-board.prototype.html
+// Every game sound, made in code with Web Audio: the machine sounds, column B, of the throwaway sound board.
+// To hear the board: git show b1cbe0e:public/sound-board.prototype.html (branch chore/sound-board-prototype).
+import { rarity } from './stats.js';
+
 export const SOUND_KEY = 'stackillion.sound';
 const VOLUME = .5;
 const JOKE = 'joke';
 const hz = m => 440 * 2 ** ((m - 69) / 12);
-// The bands of rarity() in app.js. 12 to 21 points is the "too clever" joke answer.
-const tierOf = pts => pts >= 92 ? 5 : pts >= 72 ? 4 : pts >= 45 ? 3 : pts >= 22 ? 2 : pts >= 12 ? JOKE : 1;
+// The sound tier for each rarity() level. A miss, level 0, plays the power-down instead.
+const SOUND_TIER = [1, 1, JOKE, 2, 3, 4, 5];
+const tierOf = pts => SOUND_TIER[rarity(pts)];
 const clicks = seconds => seconds > 0 ? Math.max(4, Math.round(seconds * 16)) : 0;
 
 // Reading localStorage itself throws when the browser blocks site data.
@@ -58,7 +61,7 @@ export function createSound({ makeContext = () => new AudioContext(), storage = 
   };
 }
 
-// The board's engine and B sounds on one audio context. Every `t` is in seconds from now.
+// Every `t` is in seconds from now.
 function makeMachine(ac) {
   const out = ac.createGain();
   out.gain.value = VOLUME;
@@ -144,7 +147,7 @@ function makeMachine(ac) {
     }));
   }
 
-  const B = {
+  const sfx = {
     clunk(t, v) { hiss(t, { ff: 2200, d: .05, v }); tone(t, { type: 'triangle', f: 95, f2: 60, d: .09, v: v * 1.2 }); },
     start(t) {
       tone(t, { type: 'sawtooth', f: 40, f2: 110, d: .75, v: .1, hold: true, filter: 'lowpass', ff: 500, ff2: 1200, wet: .15 });
@@ -192,28 +195,28 @@ function makeMachine(ac) {
 
   function count(t, seconds) {
     const n = clicks(seconds);
-    for (let i = 0; i < n; i++) B.tick(t + i * seconds / n);
+    for (let i = 0; i < n; i++) sfx.tick(t + i * seconds / n);
   }
 
   return {
     context: ac,
     // A short fade, because cutting the gain at once clicks.
     volume: on => out.gain.setTargetAtTime(on ? VOLUME : 0, ac.currentTime, .02),
-    start: () => B.start(0),
-    prompt: () => B.prompt(0),
-    wrong: () => B.wrong(0),
-    suggest: () => B.suggest(0),
+    start: () => sfx.start(0),
+    prompt: () => sfx.prompt(0),
+    wrong: () => sfx.wrong(0),
+    suggest: () => sfx.suggest(0),
     land(points, seconds) {
       if (points > 0) {
-        B.thud(0, points);
-        B.chime(.1, points);
+        sfx.thud(0, points);
+        sfx.chime(.1, points);
         count(.2, seconds);
-      } else B.miss(0);
+      } else sfx.miss(0);
     },
-    clock: n => B.clock(0, n),
+    clock: n => sfx.clock(0, n),
     end(rankIndex, seconds) {
       count(.2, seconds);
-      B.end(.2 + seconds + .1, rankIndex + 1);
+      sfx.end(.2 + seconds + .1, rankIndex + 1);
     },
   };
 }

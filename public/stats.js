@@ -55,3 +55,6 @@ export function cleanHistory(raw) {
   }
   return clean;
 }
+
+/** A block's tier, from 0 for a miss and 1 for Boilerplate up to 6 for "1 in a million". 2 is the "too clever" joke answer. */
+export const rarity = pts => !pts ? 0 : pts >= 92 ? 6 : pts >= 72 ? 5 : pts >= 45 ? 4 : pts >= 22 ? 3 : pts >= 12 ? 2 : 1;

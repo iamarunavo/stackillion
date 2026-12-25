@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createSound, SOUND_KEY } from '../public/sound.js';
 
 // A stand-in for the browser's AudioContext, with the factory methods sound.js uses. Like the real one,
-// it rejects non-finite values and times, negative times and exponential ramps to 0 or below, so a
-// sound that runs without throwing scheduled only valid values.
+// it rejects non-finite values and times, negative times and exponential ramps to 0. It also rejects ramps
+// below 0, which the real one allows. So a sound that runs without throwing scheduled only valid values.
 // started counts started oscillators and buffer sources; lastStop is the latest time a source stops.
 function fakeContext({ state = 'running' } = {}) {
   const ctx = { currentTime: 0, sampleRate: 8000, state, started: 0, lastStop: 0, resumed: 0, gains: [] };
