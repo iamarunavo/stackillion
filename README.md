@@ -111,6 +111,30 @@ npm run preview-days -- --reroll # replace every day after today, using the late
 ``` Ratings are a model's estimate: the cache keeps them consistent, not correct, and
 different models can rate the same answer a level apart.
 
+## Deploy
+
+The live game runs on Fly.io. It uses one always-on `shared-cpu-1x` Machine with 256 MB of memory, in the `iad` region,
+and keeps the database on a 1 GB volume. `DB_PATH` in `fly.toml` puts it at `/data/stackillion.db`. The Machine and the
+volume cost about $2.34 a month, inside the Free plan's $5.
+
+Deploy with `fly deploy`. Never use `fly launch`. It rewrites `fly.toml` and sets `auto_stop_machines = "stop"`.
+
+The judge settings are Fly secrets: `JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY`, and `GEMINI_MODEL`
+if you set it. `fly secrets import` reads them as `NAME=VALUE` lines from standard input.
+
+```bash
+fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db" # row counts of the live database
+fly ssh sftp put <file> /data/stackillion.db.restore                       # upload a database to restore
+fly machine restart                                                        # the server restores it at start
+```
+
+At start the server checks the upload with SQLite's `quick_check`. If it passes, the server renames the old file to
+`stackillion.db.before-restore` and the upload to `stackillion.db`. If it fails, the server renames it to
+`stackillion.db.restore-rejected` and keeps the current database. `fly ssh sftp put` never overwrites a file, so delete an
+upload that stopped partway before you try again: `fly ssh console -C "rm /data/stackillion.db.restore"`.
+
+Fly takes a snapshot of the volume every day and keeps it for 5 days. There is no off-host copy yet.
+
 ## Known limits
 
 - The judge's rarity rating is a model's estimate until players answer.
