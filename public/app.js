@@ -10,7 +10,7 @@ const sound = createSound();
 const COLORS = ['#e8685a', '#3fb6a8', '#f2b84b', '#8e7cc3', '#5b8fd9', '#e58fb0', '#7fbf6a'];
 const SQUARES = ['⬛', '🟦', '🟪', '🟩', '🟨', '🟧', '🟥']; // missed, then common to rare
 const RARITY = ['#666a85', '#5b8fd9', '#8e7cc3', '#7fbf6a', '#f2b84b', '#ee8a3c', '#e8685a'];
-const TIERS = ['Miss', 'Boilerplate', 'Too clever', 'Stack Overflow', 'Side project', 'Deep cut', '1 in a million']; // same order
+const TIERS = ['Miss', 'Boilerplate', 'Too clever', 'Stack Overflow', 'Side project', 'Legacy code', '1 in a stackillion']; // same order
 
 const METRES_PER_POINT = 10; // Krillion's depth column is also 10 m a point
 const metresText = n => `${Math.round(n).toLocaleString('en')} m`;

@@ -12,10 +12,10 @@ test('a total score lands on Krillion-style bands with our rank names', () => {
   assert.equal(names(250), 'Stack Overflow');
   assert.equal(names(251), 'Side project');
   assert.equal(names(350), 'Side project');
-  assert.equal(names(351), 'Deep cut');
-  assert.equal(names(449), 'Deep cut');
-  assert.equal(names(450), '1 in a million');
-  assert.equal(names(700), '1 in a million');
+  assert.equal(names(351), 'Legacy code');
+  assert.equal(names(449), 'Legacy code');
+  assert.equal(names(450), '1 in a stackillion');
+  assert.equal(names(700), '1 in a stackillion');
   assert.deepEqual(RANKS.map(r => r.hat), ['none', 'hardhat', 'headset', 'shades', 'crown']);
   assert.equal(rankFor(300).index, 2);
   assert.ok(rankFor(300).verdict.length > 10);
@@ -87,6 +87,6 @@ test('the browser helper files are served', async () => {
   }
 });
 
-test('rarity puts each snapped score in its block tier, from a miss to 1 in a million', () => {
+test('rarity puts each snapped score in its block tier, from a miss to 1 in a stackillion', () => {
   assert.deepEqual([0, 10, 15, 30, 60, 85, 100].map(rarity), [0, 1, 2, 3, 4, 5, 6]);
 });

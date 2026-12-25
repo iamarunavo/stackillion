@@ -229,6 +229,23 @@ test('with no names given yet the request carries none', async () => {
   assert.equal(JSON.parse(body.messages[1].content).known, undefined);
 });
 
+test('the judge sees rated answers and is told to rate relative to them', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "Lemmy", "tier": 4}') });
+  const rated = [{ name: 'Google', tier: 1 }, { name: 'Lemmy', tier: 4 }];
+  await judge(prompt, 'lemmy', { n: 0 }, [], rated);
+  const body = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body);
+  assert.deepEqual(JSON.parse(body.messages[1].content).rated, rated);
+  assert.match(body.messages[0].content, /"rated"/);
+  assert.match(body.messages[0].content, /"known" or "rated".*use that exact name/);
+});
+
+test('with no rated answers the request carries none', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "JavaScript", "tier": 1}') });
+  await judge(prompt, 'js');
+  const body = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body);
+  assert.equal('rated' in JSON.parse(body.messages[1].content), false);
+});
+
 test('the judge stops at the daily cap and the count survives a restart', async () => {
   const db = openDb(':memory:');
   const net = network({ chat: () => chat('{"valid": true, "name": "X", "tier": 2}'), wiki: () => res(200, {}) });

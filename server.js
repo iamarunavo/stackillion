@@ -11,6 +11,7 @@ import { restorePending } from './lib/restore.js';
 // Only these files are ever served.
 const FILES = {
   '/': ['public/index.html', 'text/html'],
+  '/about.html': ['public/about.html', 'text/html'],
   '/app.js': ['public/app.js', 'text/javascript'],
   '/stats.js': ['public/stats.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],

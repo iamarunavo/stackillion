@@ -124,3 +124,47 @@ test('the sound button mutes the game, keeps typing in the answer box, and is re
   await page.reload();
   await expect(page.locator('#sound')).toHaveAttribute('aria-pressed', 'false');
 });
+
+const overlaps = async (one, other) => {
+  const a = await one.boundingBox(), b = await other.boundingBox();
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test('the side link opens the scoring and limits page', async ({ page }, testInfo) => {
+  await page.goto('/');
+  const link = page.getByRole('link', { name: 'How scoring works' });
+  await expect(link).toHaveAttribute('href', '/about.html');
+  await link.click();
+  await expect(page.getByRole('heading', { name: 'How scoring works' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Known limits' })).toBeVisible();
+  const limits = page.getByRole('list', { name: 'Known limits' }).getByRole('listitem');
+  await expect(limits).toContainText([/Either can be wrong/, /real answer can be rejected/, /daily limit/, /few players/, /download counts/]);
+  await expect(limits).toHaveCount(5);
+  await shot(page, testInfo, 'about');
+  await page.getByRole('link', { name: 'Back to the game' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('#start')).toBeVisible();
+});
+
+test('on a narrow screen the side link stays clear of the controls and hides during a round', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/');
+  const link = page.locator('#about'), prompt = page.locator('#q');
+  await expect(link).toBeVisible();
+  for (const other of ['#sound', '#start']) expect(await overlaps(link, page.locator(other)), `title screen: ${other}`).toBe(false);
+
+  await page.locator('#start').click();
+  for (let i = 0; i < 7; i++) {
+    await expect(page.locator('#skip')).toBeEnabled();
+    await expect(prompt).not.toBeEmpty();
+    await expect(link, `prompt ${i + 1}`).toBeHidden();
+    const text = await prompt.textContent();
+    await page.locator('#skip').click();
+    if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
+  }
+
+  await expect(page.locator('#end')).toBeVisible({ timeout: 12_000 });
+  await expect(link).toBeVisible();
+  for (const other of ['#sound', '#end']) expect(await overlaps(link, page.locator(other)), `result screen: ${other}`).toBe(false);
+  await shot(page, testInfo, 'narrow-link');
+});
