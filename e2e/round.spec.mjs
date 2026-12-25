@@ -138,7 +138,7 @@ test('the side link opens the scoring and limits page', async ({ page }, testInf
   await expect(page.getByRole('heading', { name: 'How scoring works' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Known limits' })).toBeVisible();
   const limits = page.getByRole('list', { name: 'Known limits' }).getByRole('listitem');
-  await expect(limits).toContainText([/can still be wrong/, /real answer can be rejected/, /daily limit/, /few players/, /download counts/]);
+  await expect(limits).toContainText([/Either can be wrong/, /real answer can be rejected/, /daily limit/, /few players/, /download counts/]);
   await expect(limits).toHaveCount(5);
   await shot(page, testInfo, 'about');
   await page.getByRole('link', { name: 'Back to the game' }).click();
