@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { depthOf, deepEnough, createVetter, BACKOFF_MS, SET_ASIDE_MS } from '../lib/depth.js';
+import { depthOf, keyOf, deepEnough, createVetter, BACKOFF_MS, SET_ASIDE_MS } from '../lib/depth.js';
 import { createBudget } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
 import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
@@ -139,7 +139,7 @@ test('a failing prompt is rescored once after a day, keeping the better score', 
   const start = (...lists) => {
     const db = openDb(':memory:');
     db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([prompt]));
-    db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/old,gemini/old', 1, ?)").run(prompt.id, t0);
+    db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at, keyed) VALUES (?, 3, 1, 1, 1, 'judge/old,gemini/old', 1, ?, 1)").run(prompt.id, t0);
     const clock = { now: hours(1) };
     const now = () => clock.now;
     const vetter = createVetter({ db, llm: fakeLlm(...lists), budget: createBudget({ db, cap: 100, now }), pool: [prompt], now });
@@ -171,4 +171,103 @@ test('the vetter tells product prompts to list product lines, other prompts not'
   }
   assert.ok(sent[0].includes(PRODUCT_LINES));
   assert.ok(!sent[1].includes(PRODUCT_LINES));
+});
+
+test('keyOf keeps every name once, with the average tier and how many models named it', () => {
+  const key = keyOf([names(['Python', 1], ['Rust', 3], ['rust', 3], ['Nim', 5]), names(['python', 2], ['Rust', 4], ['Zig', 4])]);
+  assert.deepEqual(key.sort((a, b) => a.key.localeCompare(b.key)), [
+    { key: 'nim', name: 'Nim', tier: 5, models: 1 },
+    { key: 'python', name: 'Python', tier: 2, models: 2 },
+    { key: 'rust', name: 'Rust', tier: 4, models: 2 },
+    { key: 'zig', name: 'Zig', tier: 4, models: 1 },
+  ]);
+});
+
+const NOW = Date.parse('2027-01-01T10:00:00Z');
+const openPrompts = () => buildPool().filter(p => p.kind === 'open' && !p.letter && !p.rule);
+const keyCount = (db, prompt) => db.prepare('SELECT COUNT(*) AS n FROM answer_key WHERE prompt_id = ?').get(prompt.id).n;
+const keyedOf = (db, prompt) => db.prepare('SELECT keyed FROM depth WHERE prompt_id = ?').get(prompt.id).keyed;
+const onUpcomingDay = (db, ...prompts) => db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify(prompts));
+const depthRow = (db, prompt, { agreed = 14, keyed = 0 } = {}) => db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at, keyed) VALUES (?, ?, 4, 4, 4, 'judge/old,gemini/old', 1, 0, ?)").run(prompt.id, agreed, keyed);
+const vetterFor = (db, llm, pool) => createVetter({ db, llm, budget: createBudget({ db, cap: 100, now: () => NOW }), pool, now: () => NOW });
+
+test('the vetter writes the answer key and marks the prompt keyed', async () => {
+  const db = openDb(':memory:');
+  const pool = buildPool();
+  const target = openPrompts().at(-1);
+  onUpcomingDay(db, target);
+  assert.equal(await vetterFor(db, fakeLlm(deep, deep), pool).vetNext(), 'vetted');
+  assert.equal(keyCount(db, target), 14);
+  assert.equal(keyedOf(db, target), 1);
+});
+
+test('an upcoming prompt vetted before keys existed is vetted again for its key, once', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  onUpcomingDay(db, prompt);
+  depthRow(db, prompt);
+  const vetter = vetterFor(db, fakeLlm(deep, deep), [prompt]);
+  assert.equal(await vetter.vetNext(), 'vetted');
+  assert.equal(keyCount(db, prompt), 14);
+  assert.equal(await vetter.vetNext(), 'done');
+
+  const empty = openDb(':memory:');
+  const letter = buildPool().find(p => p.kind === 'open' && p.letter === 'm');
+  onUpcomingDay(empty, letter);
+  depthRow(empty, letter);
+  const wrongLetter = deep.map(a => ({ ...a, name: `Z ${a.name}` }));
+  const nothingFits = vetterFor(empty, fakeLlm(wrongLetter, wrongLetter), [letter]);
+  assert.equal(await nothingFits.vetNext(), 'vetted');
+  assert.equal(keyCount(empty, letter), 0);
+  assert.equal(keyedOf(empty, letter), 1);
+  assert.equal(await nothingFits.vetNext(), 'done', 'an empty key does not burn quota again');
+});
+
+test('a pool prompt that is not on an upcoming day is not re-vetted just for a key', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  depthRow(db, prompt);
+  assert.equal(await vetterFor(db, fakeLlm(deep, deep), [prompt]).vetNext(), 'done');
+});
+
+test('a re-vet that keeps the old, better score still fills an empty key, but does not replace a full one', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  onUpcomingDay(db, prompt);
+  depthRow(db, prompt, { agreed: 20 });
+  const agreed = () => db.prepare('SELECT agreed FROM depth WHERE prompt_id = ?').get(prompt.id).agreed;
+  const namesInKey = () => db.prepare('SELECT name FROM answer_key WHERE prompt_id = ? ORDER BY name').all(prompt.id).map(r => r.name);
+
+  const thin = names(['Nim', 5]);
+  assert.equal(await vetterFor(db, fakeLlm(thin, thin), [prompt]).vetNext(), 'vetted');
+  assert.equal(agreed(), 20);
+  assert.deepEqual(namesInKey(), ['Nim']);
+
+  db.prepare('UPDATE depth SET keyed = 0 WHERE prompt_id = ?').run(prompt.id);
+  const other = names(['Zig', 4]);
+  assert.equal(await vetterFor(db, fakeLlm(other, other), [prompt]).vetNext(), 'vetted');
+  assert.deepEqual(namesInKey(), ['Nim']);
+});
+
+test('a re-vet for a key does not swap a deep enough score for a failing one with more names', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  onUpcomingDay(db, prompt);
+  depthRow(db, prompt);
+  const allEasy = Array.from({ length: 20 }, (_, i) => ({ name: `Easy ${i}`, tier: 1 }));
+  await vetterFor(db, fakeLlm(allEasy, allEasy), [prompt]).vetNext();
+  assert.equal(db.prepare('SELECT agreed FROM depth WHERE prompt_id = ?').get(prompt.id).agreed, 14);
+});
+
+test('an old depth table without keyed gains the column and keeps its rows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stackillion-depth-'));
+  const file = join(dir, 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec('CREATE TABLE depth (prompt_id TEXT PRIMARY KEY, agreed INTEGER NOT NULL, easy INTEGER NOT NULL, mid INTEGER NOT NULL, rare INTEGER NOT NULL, models TEXT NOT NULL, tries INTEGER NOT NULL, at INTEGER NOT NULL)');
+  old.prepare("INSERT INTO depth VALUES ('app:has-l', 14, 4, 4, 4, 'judge/m1,gemini/m2', 1, 0)").run();
+  old.close();
+  const db = openDb(file);
+  assert.deepEqual({ ...db.prepare('SELECT agreed, keyed FROM depth').get() }, { agreed: 14, keyed: 0 });
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
 });
