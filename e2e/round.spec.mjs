@@ -146,19 +146,25 @@ test('the side link opens the scoring and limits page', async ({ page }, testInf
   await expect(page.locator('#start')).toBeVisible();
 });
 
-test('on a narrow screen the side link stays clear of the controls', async ({ page }, testInfo) => {
+test('on a narrow screen the side link stays clear of the controls and hides during a round', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/');
-  const link = page.getByRole('link', { name: 'How scoring works' });
-  expect(await overlaps(link, page.locator('#sound')), 'title screen: sound button').toBe(false);
-  await page.locator('#start').click();
-  await expect(page.locator('#q')).not.toBeEmpty();
-  for (const other of ['#a', '#dock', '#sound', '#card']) expect(await overlaps(link, page.locator(other)), other).toBe(false);
-  await shot(page, testInfo, 'narrow-link');
+  const link = page.locator('#about'), prompt = page.locator('#q');
+  await expect(link).toBeVisible();
+  for (const other of ['#sound', '#start']) expect(await overlaps(link, page.locator(other)), `title screen: ${other}`).toBe(false);
 
-  await link.hover();
-  await page.mouse.down();
-  await expect(page.locator('#a'), 'pressing the link must not take focus from the answer box').toBeFocused();
-  await page.mouse.move(0, 300);
-  await page.mouse.up();
+  await page.locator('#start').click();
+  for (let i = 0; i < 7; i++) {
+    await expect(page.locator('#skip')).toBeEnabled();
+    await expect(prompt).not.toBeEmpty();
+    await expect(link, `prompt ${i + 1}`).toBeHidden();
+    const text = await prompt.textContent();
+    await page.locator('#skip').click();
+    if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
+  }
+
+  await expect(page.locator('#end')).toBeVisible({ timeout: 12_000 });
+  await expect(link).toBeVisible();
+  for (const other of ['#sound', '#end']) expect(await overlaps(link, page.locator(other)), `result screen: ${other}`).toBe(false);
+  await shot(page, testInfo, 'narrow-link');
 });
