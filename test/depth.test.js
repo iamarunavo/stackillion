@@ -271,3 +271,14 @@ test('an old depth table without keyed gains the column and keeps its rows', () 
   db.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('a re-vet that keeps the fresh score replaces the existing answer key', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  onUpcomingDay(db, prompt);
+  depthRow(db, prompt, { agreed: 3, keyed: 1 });
+  db.prepare("INSERT INTO answer_key (prompt_id, key, name, tier, models) VALUES (?, 'oldname', 'Old Name', 3, 2)").run(prompt.id);
+  assert.equal(await vetterFor(db, fakeLlm(deep, deep), [prompt]).vetNext(), 'vetted');
+  const inKey = db.prepare('SELECT name FROM answer_key WHERE prompt_id = ?').all(prompt.id).map(r => r.name);
+  assert.deepEqual(inKey.sort(), deep.map(a => a.name).sort());
+});
