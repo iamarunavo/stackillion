@@ -1,4 +1,3 @@
-// Draws the scene and talks to the server. Answer lists never reach this file.
 import { drawDuck, isDecember } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
@@ -298,7 +297,7 @@ requestAnimationFrame(draw);
 async function api(path, body) {
   const res = await fetch(`/api/${path}`, { method: 'POST', body: JSON.stringify(body ?? {}) });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error);
+  if (!res.ok) throw Object.assign(new Error(data.reason ?? data.error), { limited: res.status === 429 });
   return data;
 }
 
@@ -375,7 +374,7 @@ async function giveUp(message) {
 function fail(error) {
   stopClock();
   lock(false);
-  $('msg').textContent = `Lost the game server (${error.message}). Reload to start again.`;
+  $('msg').textContent = error.limited ? error.message : `Lost the game server (${error.message}). Reload to start again.`;
 }
 
 function reject(reason) {
@@ -406,7 +405,11 @@ $('f').onsubmit = async e => {
     if (r.downloads != null) facts.push(`${compact(r.downloads)} downloads a week.`);
     if (r.rarer) facts.push(`Rarer: ${r.rarer}.`);
     await after(r, facts.join(' '), r.name, r.points);
-  } catch (error) { fail(error); }
+  } catch (error) {
+    if (!error.limited) return fail(error);
+    lock(false);
+    reject(error.message);
+  }
 };
 $('skip').onclick = () => giveUp('Skipped.');
 
@@ -428,6 +431,18 @@ function finish() {
 
 // ---- Result screen -------------------------------------------------------------------------------------------
 const HISTORY_KEY = 'stackillion.history';
+const PLAYER_KEY = 'stackillion.player';
+/** A random id kept in this browser, so only its first round of the day adds to player counts. */
+function playerId() {
+  try {
+    let player = localStorage.getItem(PLAYER_KEY);
+    // randomUUID exists only on HTTPS and localhost.
+    if (!player) localStorage.setItem(PLAYER_KEY, player = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+    return player;
+  } catch {
+    return undefined;
+  }
+}
 function loadHistory() {
   try { return cleanHistory(JSON.parse(localStorage.getItem(HISTORY_KEY))); } catch { return {}; }
 }
@@ -552,7 +567,7 @@ async function begin() {
   $('copied').textContent = '';
   lock(true);
   try {
-    ({ id, date, number: stackNumber } = await api('start'));
+    ({ id, date, number: stackNumber } = await api('start', { player: playerId() }));
     await ask();
   } catch (error) { fail(error); }
 }

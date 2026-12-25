@@ -10,8 +10,10 @@
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test",
     "check": "node scripts/check-days.js",
+    "judge-check": "node --env-file-if-exists=.env scripts/judge-check.mjs",
     "verify": "npm test && npm run check && npm run test:e2e",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "preview-days": "node --env-file-if-exists=.env scripts/preview-days.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1"

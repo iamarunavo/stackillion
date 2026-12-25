@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { depthOf, deepEnough, createVetter } from '../lib/depth.js';
+import { createBudget } from '../lib/limits.js';
+import { openDb } from '../lib/game.js';
+import { buildPool, pickDay } from '../lib/prompts.js';
+
+const names = (...pairs) => pairs.map(([name, tier]) => ({ name, tier }));
+
+test('depth counts only names that both models give, banded by their average tier', () => {
+  const a = names(['Python', 1], ['Rust', 3], ['Nim', 5], ['Made Up', 4], ['Go', 2]);
+  const b = names(['python', 2], ['Rust', 3], ['Nim', 4], ['Go', 1], ['Other Made Up', 5]);
+  assert.deepEqual(depthOf([a, b]), { agreed: 4, easy: 2, mid: 1, rare: 1 });
+  assert.deepEqual(depthOf([a]), { agreed: 0, easy: 0, mid: 0, rare: 0 }, 'one list agrees with nothing');
+});
+
+test('a prompt is deep enough with 12 agreed names and 2 in every band', () => {
+  assert.equal(deepEnough({ agreed: 12, easy: 2, mid: 2, rare: 2 }), true);
+  assert.equal(deepEnough({ agreed: 11, easy: 4, mid: 4, rare: 3 }), false);
+  assert.equal(deepEnough({ agreed: 30, easy: 20, mid: 9, rare: 1 }), false, 'no rare answers to reach');
+});
+
+test('the day generator avoids prompts it is told to, but never runs out', () => {
+  const pool = buildPool();
+  const hardware = new Set(pool.filter(p => p.template === 'hardware').map(p => p.id));
+  for (let n = 0; n < 60; n++) {
+    const date = new Date(Date.UTC(2027, 0, 1 + n)).toISOString().slice(0, 10);
+    assert.ok(pickDay(date, pool, new Set(), hardware).every(p => !hardware.has(p.id)), date);
+  }
+  const everything = new Set(pool.map(p => p.id));
+  assert.equal(pickDay('2027-01-01', pool, new Set(), everything).length, 7);
+});
+
+const fakeLlm = (...lists) => ({ configured: true, providers: ['judge', 'gemini'], askEach: async () => lists.map(value => ({ value })) });
+const deep = Array.from({ length: 14 }, (_, i) => ({ name: `Answer ${i}`, tier: 1 + (i % 5) }));
+
+test('the vetter scores upcoming prompts first and stores the result', async () => {
+  const db = openDb(':memory:');
+  const pool = buildPool();
+  const target = pool.filter(p => p.kind === 'open').at(-1);
+  db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([target]));
+  const budget = createBudget({ db, now: () => Date.parse('2027-01-01T10:00:00Z'), cap: 100 });
+  const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget, pool, now: () => Date.parse('2027-01-01T10:00:00Z') });
+  assert.equal(await vetter.vetNext(), 'vetted');
+  const row = db.prepare('SELECT * FROM depth WHERE prompt_id = ?').get(target.id);
+  assert.ok(row && row.agreed >= 12, 'the upcoming prompt was vetted first');
+  assert.equal(budget.used(), 2, 'each provider call is spent from the daily budget');
+});
+
+test('the vetter keeps to half the daily budget and is off without two providers', async () => {
+  const db = openDb(':memory:');
+  const budget = createBudget({ db, cap: 10 });
+  budget.spend(5);
+  assert.equal(await createVetter({ db, llm: fakeLlm(deep, deep), budget, pool: buildPool() }).vetNext(), 'busy');
+  const oneProvider = { configured: true, providers: ['gemini'], askEach: async () => [] };
+  assert.equal(await createVetter({ db, llm: oneProvider, budget: createBudget({ db, cap: 10, now: () => 0 }), pool: buildPool() }).vetNext(), 'off');
+});
+
+test('a vetting reply is checked against the prompt\'s letter in code', async () => {
+  const db = openDb(':memory:');
+  const pool = buildPool();
+  const letter = pool.find(p => p.kind === 'open' && p.letter === 'm');
+  db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-01-02', JSON.stringify([letter]));
+  const wrongLetter = deep.map(a => ({ ...a, name: `Z ${a.name}` }));
+  const vetter = createVetter({ db, llm: fakeLlm(wrongLetter, wrongLetter), budget: createBudget({ db, cap: 100, now: () => Date.parse('2027-01-01T10:00:00Z') }), pool, now: () => Date.parse('2027-01-01T10:00:00Z') });
+  await vetter.vetNext();
+  assert.equal(db.prepare('SELECT agreed FROM depth WHERE prompt_id = ?').get(letter.id).agreed, 0);
+});
+
+test('a prompt whose vetting fails is set aside, so one bad reply cannot stall the queue', async () => {
+  const db = openDb(':memory:');
+  let calls = 0;
+  const flaky = { providers: ['judge', 'gemini'], askEach: async () => (++calls === 1 ? [{ value: deep }] : [{ value: deep }, { value: deep }]) };
+  const vetter = createVetter({ db, llm: flaky, budget: createBudget({ db, cap: 100 }), pool: buildPool() });
+  assert.equal(await vetter.vetNext(), 'busy');
+  assert.equal(await vetter.vetNext(), 'vetted');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM depth').get().n, 1);
+  const [first, second] = buildPool().filter(p => p.kind === 'open');
+  assert.equal(db.prepare('SELECT prompt_id FROM depth').get().prompt_id, second.id, `${first.id} was set aside`);
+});
