@@ -1,6 +1,7 @@
 **/.env*
 **/*.db
 **/*.db-*
+**/*.db.*
 .git
 .claude
 .superpowers

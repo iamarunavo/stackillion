@@ -49,3 +49,8 @@ test('the image gets only the app files, never .env or a database', () => {
   const ignored = lines('.dockerignore');
   for (const pattern of ['**/.env*', '**/*.db', '**/*.db-*', '.claude']) assert.ok(ignored.includes(pattern), `.dockerignore lacks ${pattern}`);
 });
+
+test('files a restore leaves beside the database stay out of git and the image', () => {
+  assert.ok(lines('.gitignore').includes('*.db.*'), '.gitignore lacks *.db.*, so stackillion.db.before-restore could be committed');
+  assert.ok(lines('.dockerignore').includes('**/*.db.*'), '.dockerignore lacks **/*.db.*, so a restore file could ship in the image');
+});
