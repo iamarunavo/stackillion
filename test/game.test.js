@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blend, packageBase, snapToTier, answerKey } from '../lib/match.js';
+import { blend, packageBase, snapToTier, answerKey, keyedTier } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
 import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
 import { createApp } from '../server.js';
@@ -61,6 +61,41 @@ test('the judge rating sets the points of an answer', async () => {
   assert.equal(await points({ valid: true, name: 'C', tier: 5 }), 100);
   assert.equal(await points({ valid: true, name: 'D' }), 60, 'unrated answers get the middle level');
   assert.equal(await points({ valid: true, name: 'E', tier: 5, joke: true }), 15, 'a joke answer is "too clever" whatever its tier');
+});
+
+test('the answer key sets the tier, and the judge only fills the gaps', () => {
+  assert.equal(keyedTier({ tier: 2, models: 2 }, 4, 20), 2, 'both models named it: the key wins');
+  assert.equal(keyedTier({ tier: 2, models: 1 }, 4, 20), 3, 'one model named it: average with the judge');
+  assert.equal(keyedTier(null, 1, 20), 3, 'off a full key: not common');
+  assert.equal(keyedTier(null, 1, 11), 1, 'off a thin key: the judge stands');
+  assert.equal(keyedTier(null, 5, 20), 5);
+  assert.equal(keyedTier(null, undefined, 20), undefined, 'unrated stays unrated');
+});
+
+/** Answers `guess` on a prompt whose key holds `agreed` names both models gave, the first of them Grok at tier 2. */
+async function keyedAnswer(verdict, guess, agreed = 20) {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge(verdict) });
+  const seed = db.prepare('INSERT INTO answer_key (prompt_id, key, name, tier, models) VALUES (?, ?, ?, ?, 2)');
+  const names = ['Grok', ...Array.from({ length: agreed - 1 }, (_, i) => `Name ${i}`)];
+  names.forEach((name, i) => seed.run(prompt.id, answerKey(name), name, i ? 3 : 2));
+  return game.answer(id, guess);
+}
+
+test('a keyed answer scores the tier from the key, however it is written', async () => {
+  assert.equal((await keyedAnswer({ valid: true, name: 'Grok', tier: 4 }, 'Grok')).points, 30);
+  assert.equal((await keyedAnswer({ valid: true, name: 'GROK', tier: 4 }, 'grok')).points, 30);
+  assert.equal((await keyedAnswer({ valid: true, name: 'xAI chatbot', tier: 4 }, 'g rok')).points, 30, 'found by the guess');
+});
+
+test('a joke answer that is in the key is still "too clever"', async () => {
+  assert.equal((await keyedAnswer({ valid: true, name: 'Grok', tier: 4, joke: true }, 'grok')).points, 15);
+});
+
+test('an answer off the key is at least mid-rare only when enough names are agreed', async () => {
+  const verdict = { valid: true, name: 'Zork', tier: 1 };
+  assert.equal((await keyedAnswer(verdict, 'zork', 12)).points, 60);
+  assert.equal((await keyedAnswer(verdict, 'zork', 11)).points, 10);
+  assert.equal((await keyedAnswer({ valid: true, name: 'Zork' }, 'zork')).points, 60, 'unrated');
 });
 
 /** A fake judge that returns `verdict` and counts how often it is asked. */
