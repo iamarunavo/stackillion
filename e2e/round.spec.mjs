@@ -124,3 +124,41 @@ test('the sound button mutes the game, keeps typing in the answer box, and is re
   await page.reload();
   await expect(page.locator('#sound')).toHaveAttribute('aria-pressed', 'false');
 });
+
+const overlaps = async (one, other) => {
+  const a = await one.boundingBox(), b = await other.boundingBox();
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test('the side link opens the scoring and limits page', async ({ page }, testInfo) => {
+  await page.goto('/');
+  const link = page.getByRole('link', { name: 'How scoring works' });
+  await expect(link).toHaveAttribute('href', '/about.html');
+  await link.click();
+  await expect(page.getByRole('heading', { name: 'How scoring works' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Known limits' })).toBeVisible();
+  const limits = page.getByRole('list', { name: 'Known limits' }).getByRole('listitem');
+  await expect(limits).toContainText([/can still be wrong/, /real answer can be rejected/, /daily limit/, /few players/, /download counts/]);
+  await expect(limits).toHaveCount(5);
+  await shot(page, testInfo, 'about');
+  await page.getByRole('link', { name: 'Back to the game' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('#start')).toBeVisible();
+});
+
+test('on a narrow screen the side link stays clear of the controls', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/');
+  const link = page.getByRole('link', { name: 'How scoring works' });
+  expect(await overlaps(link, page.locator('#sound')), 'title screen: sound button').toBe(false);
+  await page.locator('#start').click();
+  await expect(page.locator('#q')).not.toBeEmpty();
+  for (const other of ['#a', '#dock', '#sound', '#card']) expect(await overlaps(link, page.locator(other)), other).toBe(false);
+  await shot(page, testInfo, 'narrow-link');
+
+  await link.hover();
+  await page.mouse.down();
+  await expect(page.locator('#a'), 'pressing the link must not take focus from the answer box').toBeFocused();
+  await page.mouse.move(0, 300);
+  await page.mouse.up();
+});

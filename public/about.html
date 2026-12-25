@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How scoring works · Stackillion</title>
+<meta name="description" content="How Stackillion scores your answers, and where the scoring can go wrong.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--glow:1;--ink:#161a33;--deep:#10132b;--cream:#f6ead0;--coral:#e8685a;--teal:#3fb6a8;--pix:'Silkscreen',monospace;--read:'Atkinson Hyperlegible Next',system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--deep);color:var(--cream);font:17px/1.55 var(--read);padding:32px 16px 48px}
+::selection{background:var(--teal);color:var(--ink)}
+main{max-width:640px;margin:0 auto}
+h1,h2{font-family:var(--pix);line-height:1.25;text-wrap:balance}
+h1{font-size:clamp(26px,7vw,40px);text-shadow:0 0 calc(20px*var(--glow)) #f6ead080,0 0 calc(56px*var(--glow)) #3fb6a899}
+h2{font-size:20px;margin-top:36px;text-shadow:0 0 calc(14px*var(--glow)) #3fb6a8cc}
+p{margin-top:14px;text-wrap:pretty}
+ul{margin:14px 0 0 20px}
+li{margin-top:10px;text-wrap:pretty}
+li::marker{color:var(--teal)}
+a{display:inline-block;margin-top:36px;font:700 14px var(--pix);text-decoration:none;background:var(--teal);color:var(--ink);padding:12px 18px;box-shadow:0 0 calc(14px*var(--glow)) #3fb6a8bb,0 0 calc(36px*var(--glow)) #3fb6a855}
+a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+@media(max-width:700px){:root{--glow:.7}}
+</style>
+</head>
+<body>
+<main>
+  <h1>How scoring works</h1>
+  <p>You get seven prompts a day, with 25 seconds for each. An accepted answer is worth 10 to 100 points. The rarer it is, the more it scores and the taller your stack gets.</p>
+  <p>Where possible, AI models rate a list of answers for a prompt before anyone plays it. An AI judge decides whether your answer is real, and rates it if it isn't on the list. What other players answer can shift the score.</p>
+  <p>Python and npm package prompts work differently: the fewer weekly downloads a package has, the more it scores.</p>
+  <h2 id="limits">Known limits</h2>
+  <ul aria-labelledby="limits">
+    <li>Rarity tiers come from AI models checked against each other, before play where possible. They can still be wrong.</li>
+    <li>A real answer can be rejected if the judge doesn't recognise it.</li>
+    <li>The judge has a daily limit. Late in the day you may see "Couldn't check that one right now", or checks may be used up until tomorrow.</li>
+    <li>There are few players so far, so their answers barely change scores.</li>
+    <li>Python and npm package prompts are scored by download counts, so a tiny package with the same name as something famous scores as rare.</li>
+  </ul>
+  <a href="/">Back to the game</a>
+</main>
+</body>
+</html>

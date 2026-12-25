@@ -580,6 +580,7 @@ async function begin() {
 }
 $('start').onclick = begin;
 $('again').onclick = begin;
+$('about').onmousedown = event => event.preventDefault();
 $('sound').setAttribute('aria-pressed', sound.on);
 $('sound').onclick = () => {
   $('sound').setAttribute('aria-pressed', sound.toggle());
