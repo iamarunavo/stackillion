@@ -7,15 +7,21 @@ import { createSound, SOUND_KEY } from '../public/sound.js';
 // sound that runs without throwing scheduled only valid values.
 // started counts started oscillators and buffer sources; lastStop is the latest time a source stops.
 function fakeContext({ state = 'running' } = {}) {
-  const ctx = { currentTime: 0, sampleRate: 8000, state, started: 0, lastStop: 0, resumed: 0 };
+  const ctx = { currentTime: 0, sampleRate: 8000, state, started: 0, lastStop: 0, resumed: 0, gains: [] };
   const valid = (v, t, what) => {
     if (!Number.isFinite(v) || !Number.isFinite(t) || t < 0) throw new Error(`${what}: ${v} at ${t}`);
   };
   const param = what => {
-    let value = 0;
+    let value = 0, target;
     return {
       get value() { return value; },
       set value(v) { valid(v, 0, what); value = v; },
+      get target() { return target; },
+      setTargetAtTime: (v, t, timeConstant) => {
+        if (!(timeConstant > 0)) throw new Error(`${what}: time constant ${timeConstant}`);
+        valid(v, t, what);
+        target = v;
+      },
       setValueAtTime: (v, t) => valid(v, t, what),
       linearRampToValueAtTime: (v, t) => valid(v, t, what),
       exponentialRampToValueAtTime: (v, t) => {
@@ -33,7 +39,7 @@ function fakeContext({ state = 'running' } = {}) {
   return Object.assign(ctx, {
     destination: node(),
     resume() { ctx.resumed++; },
-    createOscillator: node, createGain: node, createBiquadFilter: node,
+    createOscillator: node, createGain: () => { const gain = node(); ctx.gains.push(gain); return gain; }, createBiquadFilter: node,
     createBufferSource: node, createConvolver: node, createDynamicsCompressor: node,
     createBuffer: (channels, length) => {
       const data = Array.from({ length: channels }, () => new Float32Array(length));
@@ -153,4 +159,14 @@ test('the counter clicks 16 times a second of counting, and not at all without a
 test('bigger moments sound bigger', () => {
   assert.ok(after(s => s.land(100, 0)).lastStop > after(s => s.land(10, 0)).lastStop, 'a 100 rings longer than a 10');
   assert.ok(sources(s => s.end(4, 0)) > sources(s => s.end(0, 0)), 'the top rank plays more than the bottom');
+});
+
+test('muting silences sounds that are already playing', () => {
+  const { sound, ctx } = rig();
+  sound.end(4, 1.1);
+  const master = ctx.gains[0]; // the first gain the machine makes is its master volume
+  sound.toggle();
+  assert.equal(master.gain.target, 0, 'the end jingle kept playing after mute');
+  sound.toggle();
+  assert.equal(master.gain.target, .5, 'unmuting did not restore the volume');
 });

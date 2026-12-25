@@ -38,6 +38,7 @@ export function createSound({ makeContext = () => new AudioContext(), storage = 
       on = !on;
       try { storage.setItem(SOUND_KEY, on ? 'on' : 'off'); } catch {}
       if (on) wake();
+      machine?.volume(on);
       return on;
     },
     start: () => play(m => m.start()),
@@ -196,6 +197,8 @@ function makeMachine(ac) {
 
   return {
     context: ac,
+    // A short fade, because cutting the gain at once clicks.
+    volume: on => out.gain.setTargetAtTime(on ? VOLUME : 0, ac.currentTime, .02),
     start: () => B.start(0),
     prompt: () => B.prompt(0),
     wrong: () => B.wrong(0),
