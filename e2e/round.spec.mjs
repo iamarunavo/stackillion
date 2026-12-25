@@ -46,7 +46,11 @@ test('a full round: the stack grows after each landing and the result panel is c
       await expect.poll(() => metres(page), { message: `height after "${answer}"`, timeout: 8000 }).toBeGreaterThan(before);
       sawPop ||= (await page.locator('.pop').count()) > 0;
       answered++;
-      if (answered === 1) await shot(page, testInfo, 'mid-round');
+      if (answered === 1) {
+        await shot(page, testInfo, 'climb');
+        await page.waitForTimeout(800);
+        await shot(page, testInfo, 'mid-round');
+      }
     }
     if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
   }
@@ -76,4 +80,15 @@ test('a full round: the stack grows after each landing and the result panel is c
 
   await page.locator('#again').click();
   await expect(page.locator('#height')).toHaveText('0 m');
+});
+
+test('bright parts of the scene are drawn into the glow layer', async ({ page }) => {
+  await page.goto('/');
+  await painted(page);
+  const lit = await page.evaluate(() => {
+    const glow = document.getElementById('glow');
+    const pixels = glow.getContext('2d').getImageData(0, 0, glow.width, glow.height).data;
+    return pixels.some((value, i) => i % 4 === 3 && value > 0);
+  });
+  expect(lit, 'the glow canvas is empty or missing').toBe(true);
 });
