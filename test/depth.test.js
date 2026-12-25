@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { depthOf, deepEnough, createVetter } from '../lib/depth.js';
+import { depthOf, deepEnough, createVetter, BACKOFF_MS, SET_ASIDE_MS } from '../lib/depth.js';
 import { createBudget } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
 import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
@@ -75,16 +75,35 @@ test('a vetting reply is checked against the prompt\'s letter in code', async ()
   assert.equal(db.prepare('SELECT agreed FROM depth WHERE prompt_id = ?').get(letter.id).agreed, 0);
 });
 
-test('a prompt whose vetting fails is set aside, so one bad reply cannot stall the queue', async () => {
+test('a vetting run that a provider missed spends only the calls that answered', async () => {
   const db = openDb(':memory:');
+  const budget = createBudget({ db, cap: 100 });
+  const groqOut = { providers: ['judge', 'gemini'], askEach: async () => [{ value: deep, provider: 'gemini', model: 'm2' }] };
+  assert.equal(await createVetter({ db, llm: groqOut, budget, pool: buildPool() }).vetNext(), 'busy');
+  assert.equal(budget.used(), 1);
+});
+
+test('after a missed run the vetter pauses, moves past the missed prompt, and comes back to it later', async () => {
+  const t0 = Date.parse('2027-01-01T10:00:00Z');
+  const clock = { now: t0 };
+  const now = () => clock.now;
+  const db = openDb(':memory:');
+  const [missed, next] = buildPool().filter(p => p.kind === 'open' && !p.letter && !p.rule);
   let calls = 0;
   const flaky = { providers: ['judge', 'gemini'], askEach: async () => (++calls === 1 ? [{ value: deep }] : [{ value: deep }, { value: deep }]) };
-  const vetter = createVetter({ db, llm: flaky, budget: createBudget({ db, cap: 100 }), pool: buildPool() });
+  const vetter = createVetter({ db, llm: flaky, budget: createBudget({ db, cap: 100, now }), pool: [missed, next], now });
+  const scored = () => db.prepare('SELECT prompt_id FROM depth ORDER BY prompt_id').all().map(r => r.prompt_id);
+
   assert.equal(await vetter.vetNext(), 'busy');
+  clock.now = t0 + 60_000;
+  assert.equal(await vetter.vetNext(), 'busy');
+  assert.equal(calls, 1, 'no call while pausing');
+  clock.now = t0 + BACKOFF_MS;
   assert.equal(await vetter.vetNext(), 'vetted');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM depth').get().n, 1);
-  const [first, second] = buildPool().filter(p => p.kind === 'open');
-  assert.equal(db.prepare('SELECT prompt_id FROM depth').get().prompt_id, second.id, `${first.id} was set aside`);
+  assert.deepEqual(scored(), [next.id], 'one bad reply cannot stall the queue');
+  clock.now = t0 + SET_ASIDE_MS;
+  assert.equal(await vetter.vetNext(), 'vetted');
+  assert.deepEqual(scored(), [missed.id, next.id].sort(), 'the missed prompt is scored once it is due again');
 });
 
 test('the vetter records which models answered', async () => {
