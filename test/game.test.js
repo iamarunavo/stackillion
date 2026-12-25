@@ -363,7 +363,7 @@ test('days never use a banned prompt or one that failed the depth check', () => 
   const pool = buildPool();
   const banned = pool.filter(p => p.template === 'videogame').map(p => p.id);
   const { game, db } = setup({ banned });
-  const low = db.prepare('INSERT INTO depth (prompt_id, agreed, easy, mid, rare, at) VALUES (?, 3, 1, 1, 1, 0)');
+  const low = db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/m1,gemini/m2', 1, 0)");
   for (const p of pool.filter(p => p.template === 'app')) low.run(p.id);
   const used = game.dayPrompts('2027-03-01').concat(game.dayPrompts('2027-03-10'));
   assert.ok(used.every(p => p.template !== 'videogame' && p.template !== 'app'));
