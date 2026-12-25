@@ -357,6 +357,32 @@ test('the judge gets the names players gave, most common first, at most ten', as
   assert.equal(r.name, 'JavaScript', 'a guess mapped onto a known name joins its count');
 });
 
+test('the judge gets rated answers from every tier, names both models gave first', async () => {
+  let known, rated;
+  const judge = async (_prompt, _guess, _calls, k, r) => { known = k; rated = r; return { valid: true, name: 'Zork', tier: 3 }; };
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge });
+  const seed = db.prepare('INSERT INTO answer_key (prompt_id, key, name, tier, models) VALUES (?, ?, ?, ?, ?)');
+  for (let tier = 1; tier <= 5; tier++) {
+    for (let i = 0; i < 4; i++) {
+      const name = `Tier${tier} ${i}`;
+      seed.run(prompt.id, answerKey(name), name, tier, i < 2 ? 1 : 2);
+    }
+  }
+  const crowd = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  crowd.run(prompt.id, 'tier1-2', 5);
+  crowd.run(prompt.id, 'Quill', 3);
+  await game.answer(id, 'zork');
+  assert.equal(rated.length, 12);
+  assert.deepEqual(rated.slice(0, 5).map(r => r.tier), [1, 2, 3, 4, 5]);
+  assert.deepEqual(rated[0], { name: 'Tier1 2', tier: 1 });
+  for (let tier = 1; tier <= 5; tier++) {
+    const names = rated.filter(r => r.tier === tier).map(r => r.name);
+    assert.deepEqual(names.slice(0, 2), [`Tier${tier} 2`, `Tier${tier} 3`]);
+  }
+  assert.equal(known.length, 10);
+  assert.deepEqual(known.slice(0, 3), ['tier1-2', 'Quill', 'Tier2 2'], 'crowd names lead, and a key name they already cover is not repeated');
+});
+
 test('when the day\'s checks are used up the player is told to come back tomorrow', async () => {
   const { game, id } = await atOpenPrompt(plain, { judge: fakeJudge({ unavailable: true, capped: true }) });
   assert.equal((await game.answer(id, 'zz thing')).reason, "Today's checks are used up. Come back tomorrow.");
