@@ -108,7 +108,9 @@ answers per prompt, to find others worth banning.
 npm run preview-days            # the next 14 days with each prompt's score
 npm run preview-days -- --vet 5 # score 5 more prompts first
 npm run preview-days -- --reroll # replace every day after today, using the latest scores
-``` Ratings are a model's estimate: the cache keeps them consistent, not correct, and
+```
+
+Ratings are a model's estimate: the cache keeps them consistent, not correct, and
 different models can rate the same answer a level apart.
 
 ## Deploy
