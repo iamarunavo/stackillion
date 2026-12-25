@@ -91,7 +91,8 @@ not seen get "Today's checks are used up. Come back tomorrow."
 
 Each address may start 10 rounds a minute and send 20 answers a minute and 300 a day. Other requests are capped at 120 a minute.
 Over a limit, the player sees "Slow down a little and try again." Behind a proxy, set `TRUST_PROXY=1` so the address comes from
-`X-Forwarded-For`. Without it that header is ignored, since anyone can send it.
+`X-Forwarded-For`. Without it that header is ignored, since anyone can send it. On Fly.io, `X-Forwarded-For` can carry
+addresses a visitor made up, so set `TRUST_PROXY=fly`. The address then comes from `Fly-Client-IP`, which Fly's proxy sets.
 
 ### Prompt depth
 
@@ -107,8 +108,34 @@ answers per prompt, to find others worth banning.
 npm run preview-days            # the next 14 days with each prompt's score
 npm run preview-days -- --vet 5 # score 5 more prompts first
 npm run preview-days -- --reroll # replace every day after today, using the latest scores
-``` Ratings are a model's estimate: the cache keeps them consistent, not correct, and
+```
+
+Ratings are a model's estimate: the cache keeps them consistent, not correct, and
 different models can rate the same answer a level apart.
+
+## Deploy
+
+The live game runs on Fly.io. It uses one always-on `shared-cpu-1x` Machine with 256 MB of memory, in the `iad` region,
+and keeps the database on a 1 GB volume. `DB_PATH` in `fly.toml` puts it at `/data/stackillion.db`. The Machine and the
+volume cost about $2.34 a month, inside the Free plan's $5.
+
+Deploy with `fly deploy`. Never use `fly launch`. It rewrites `fly.toml` and sets `auto_stop_machines = "stop"`.
+
+The judge settings are Fly secrets: `JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY`, and `GEMINI_MODEL`
+if you set it. `fly secrets import` reads them as `NAME=VALUE` lines from standard input.
+
+```bash
+fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db" # row counts of the live database
+fly ssh sftp put <file> /data/stackillion.db.restore                       # upload a database to restore
+fly machine restart                                                        # the server restores it at start
+```
+
+At start the server checks the upload with SQLite's `quick_check`. If it passes, the server renames the old file to
+`stackillion.db.before-restore` and the upload to `stackillion.db`. If it fails, the server renames it to
+`stackillion.db.restore-rejected` and keeps the current database. `fly ssh sftp put` never overwrites a file, so delete an
+upload that stopped partway before you try again: `fly ssh console -C "rm /data/stackillion.db.restore"`.
+
+Fly takes a snapshot of the volume every day and keeps it for 5 days. There is no off-host copy yet.
 
 ## Known limits
 

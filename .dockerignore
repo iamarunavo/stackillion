@@ -1,0 +1,10 @@
+**/.env*
+**/*.db
+**/*.db-*
+**/*.db.*
+.git
+.claude
+.superpowers
+.verify
+.impeccable
+node_modules
