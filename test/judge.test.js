@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createJudge } from '../lib/judge.js';
 import { openDb } from '../lib/game.js';
+import { PRODUCT_LINES } from '../lib/prompts.js';
 
 const env = { JUDGE_BASE_URL: 'http://j.test/v1', JUDGE_MODEL: 'm', JUDGE_API_KEY: 'secret-key' };
 const prompt = { id: 'p1', category: ['algorithm'], text: 'Name an algorithm' };
@@ -240,4 +241,13 @@ test('the judge stops at the daily cap and the count survives a restart', async 
   const again = createJudge({ db, fetcher: net.fetcher, env: capped, now: () => 1_000_000 });
   assert.deepEqual(await again(prompt, 'four'), { unavailable: true, capped: true });
   assert.deepEqual(again.usage(), { used: 2, cap: 2 });
+});
+
+test('product prompts tell the judge to name the product line, other prompts do not', async () => {
+  const { net, judge } = make({ chat: () => chat('{"valid":true,"name":"iPhone","tier":1}') });
+  await judge({ id: 'g1', category: ['gadget'], text: 'Name a gadget or consumer device', lines: true }, 'iPhone 15 Pro Max');
+  await judge(prompt, 'quicksort');
+  const [products, other] = net.calls.map(c => JSON.parse(c.options.body).messages[0].content);
+  assert.ok(products.includes(PRODUCT_LINES));
+  assert.ok(!other.includes(PRODUCT_LINES));
 });

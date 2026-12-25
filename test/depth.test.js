@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { depthOf, deepEnough, createVetter } from '../lib/depth.js';
 import { createBudget } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
-import { buildPool, pickDay } from '../lib/prompts.js';
+import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
 
 const names = (...pairs) => pairs.map(([name, tier]) => ({ name, tier }));
 
@@ -140,4 +140,16 @@ test('a failing prompt is rescored once after a day, keeping the better score', 
   assert.deepEqual(worse.row(), { agreed: 3, models: 'judge/old,gemini/old', tries: 2 }, 'a worse rescore keeps the stored score');
   worse.clock.now = hours(50);
   assert.equal(await worse.vetter.vetNext(), 'done', 'two failures and it stays hidden');
+});
+
+test('the vetter tells product prompts to list product lines, other prompts not', async () => {
+  const sent = [];
+  const llm = { providers: ['judge', 'gemini'], askEach: async messages => { sent.push(messages[0].content); return [{ value: deep }, { value: deep }]; } };
+  const pool = buildPool();
+  for (const prompt of [pool.find(p => p.template === 'gadget'), pool.find(p => p.template === 'language')]) {
+    const db = openDb(':memory:');
+    assert.equal(await createVetter({ db, llm, budget: createBudget({ db, cap: 100 }), pool: [prompt] }).vetNext(), 'vetted');
+  }
+  assert.ok(sent[0].includes(PRODUCT_LINES));
+  assert.ok(!sent[1].includes(PRODUCT_LINES));
 });

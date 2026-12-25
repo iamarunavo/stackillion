@@ -426,3 +426,11 @@ test('each day gets a stack number counted from launch', () => {
   assert.equal(numberOn('2027-03-01T12:00:00Z'), 68);
   assert.equal(numberOn('2026-12-01T10:00:00Z'), 1, 'before launch it still shows the first day');
 });
+
+test('product topics name answers by product line', () => {
+  const pool = buildPool();
+  const products = new Set(['gadget', 'retro', 'console']);
+  const lined = pool.filter(p => products.has(p.template));
+  assert.ok(lined.length >= 3 && lined.every(p => p.lines === true));
+  assert.ok(pool.filter(p => !products.has(p.template)).every(p => !('lines' in p)));
+});
