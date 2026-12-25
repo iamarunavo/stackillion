@@ -98,6 +98,13 @@ test('an answer off the key is at least mid-rare only when enough names are agre
   assert.equal((await keyedAnswer({ valid: true, name: 'Zork' }, 'zork')).points, 60, 'unrated');
 });
 
+test('names only one model gave do not count towards the floor', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 1 }) });
+  const seed = db.prepare('INSERT INTO answer_key (prompt_id, key, name, tier, models) VALUES (?, ?, ?, 3, ?)');
+  for (let i = 0; i < 15; i++) seed.run(prompt.id, answerKey(`Name ${i}`), `Name ${i}`, i < 11 ? 2 : 1);
+  assert.equal((await game.answer(id, 'zork')).points, 10);
+});
+
 /** A fake judge that returns `verdict` and counts how often it is asked. */
 const fakeJudge = verdict => { const f = async () => { f.calls++; return verdict; }; f.calls = 0; return f; };
 
