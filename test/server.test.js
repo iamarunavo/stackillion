@@ -114,15 +114,27 @@ test('a .restore file replaces the database at start, and the old file keeps its
   assert.ok(!existsSync(`${db}-journal`));
 });
 
-test('a .restore file that is not a sound database is set aside', slow, async t => {
-  const dir = freshDir();
-  const db = dbIn(dir);
-  writeMarker(db, 'old');
-  writeFileSync(`${db}.restore`, 'not a database');
-  const server = await startServer(t, dir);
-  assert.ok(server.output().includes(`Rejected ${db}.restore: `), server.output());
-  await server.stop();
-  assert.equal(readMarker(db), 'old');
-  assert.ok(existsSync(`${db}.restore-rejected`), 'the upload is set aside');
-  assert.ok(!existsSync(`${db}.restore`));
-});
+const unusableUploads = {
+  'not a sound database': file => writeFileSync(file, 'not a database'),
+  'empty': file => writeFileSync(file, ''),
+  'a database with no tables': file => {
+    const db = new DatabaseSync(file);
+    db.exec('PRAGMA user_version = 1');
+    db.close();
+  },
+};
+
+for (const [kind, writeUpload] of Object.entries(unusableUploads)) {
+  test(`a .restore file that is ${kind} is set aside`, slow, async t => {
+    const dir = freshDir();
+    const db = dbIn(dir);
+    writeMarker(db, 'old');
+    writeUpload(`${db}.restore`);
+    const server = await startServer(t, dir);
+    assert.ok(server.output().includes(`Rejected ${db}.restore: `), server.output());
+    await server.stop();
+    assert.equal(readMarker(db), 'old');
+    assert.ok(existsSync(`${db}.restore-rejected`), 'the upload is set aside');
+    assert.ok(!existsSync(`${db}.restore`));
+  });
+}
