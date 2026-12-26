@@ -105,7 +105,7 @@ addresses a visitor made up, so set `TRUST_PROXY=fly`. The address then comes fr
 
 ### Prompt depth
 
-With both providers set, the server scores one prompt a minute, upcoming days first, and stops at half the daily budget. Each
+With both providers set, the server scores one prompt a minute, upcoming days first, and stops once 40 calls are spent that day (or half the daily budget, if that is less). Each
 provider lists up to 30 answers with a tier. Models pad their lists, so only names both lists contain count. They are banded into easy
 (tier 1 and 2), mid (3) and rare (4 and 5). A prompt needs 12 such names and 2 in each band, or new days avoid it. Days never run
 short. If avoiding leaves fewer than seven topics, the avoided prompts come back. Set `VET=0` to turn scoring off.

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { depthOf, keyOf, deepEnough, createVetter, BACKOFF_MS, SET_ASIDE_MS } from '../lib/depth.js';
-import { createBudget } from '../lib/limits.js';
+import { createBudget, DAILY_CAP, VET_CAP } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
 import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
 
@@ -55,7 +55,16 @@ test('the vetter scores upcoming prompts first and stores the result', async () 
   assert.equal(budget.used(), 2, 'each provider call is spent from the daily budget');
 });
 
-test('the vetter keeps to half the daily budget and is off without two providers', async () => {
+test('the vetter leaves most of a full daily budget to players', async () => {
+  const db = openDb(':memory:');
+  const budget = createBudget({ db, cap: DAILY_CAP });
+  const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget, pool: buildPool() });
+  budget.spend(VET_CAP - 2);
+  assert.equal(await vetter.vetNext(), 'vetted');
+  assert.equal(await vetter.vetNext(), 'busy');
+});
+
+test('the vetter keeps to half a small daily budget and is off without two providers', async () => {
   const db = openDb(':memory:');
   const budget = createBudget({ db, cap: 10 });
   budget.spend(5);
