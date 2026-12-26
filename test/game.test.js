@@ -852,3 +852,31 @@ test('a skip that arrives after its prompt closed does not cost the next prompt'
   assert.equal(game.skip(id).skipped, true);
   assert.equal(game.next(id).index, index + 1);
 });
+
+test('packages whose names differ only by a hyphen or a plural keep their own points', async () => {
+  const { game, db } = setup({ fetcher: url => registry(url.includes('requests') ? 60 : 500_000_000)(url) });
+  const any = game.pool.find(p => p.id === 'package:npm-any');
+  db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-03-01', JSON.stringify([any, ...game.pool.slice(0, 6)]));
+  assert.equal((await playerAnswers(game, any, 'requests')).points, 100);
+  assert.equal((await playerAnswers(game, any, 'request')).points, 10);
+});
+
+test('a missing download count does not fix the points of a package for the day', async () => {
+  let downloads = null;
+  const { game, db, tick } = setup({ fetcher: async url => url.includes('api.npmjs.org') || url.includes('pypistats.org')
+    ? (downloads == null ? reply(503) : registry(downloads)(url)) : registry(1)(url) });
+  const first = await atPackagePrompt({ game, tick });
+  const guess = solve(first.prompt);
+  assert.equal((await game.answer(first.id, guess)).points, 30);
+  downloads = 500_000_000;
+  db.exec('DELETE FROM cache');
+  assert.equal((await playerAnswers(game, first.prompt, guess)).points, 10);
+});
+
+test('a new round reads only recent days, however long the game has run', () => {
+  const { game, db, tick } = setup();
+  tick(400 * 86_400_000);
+  game.start();
+  const { first, n } = db.prepare('SELECT MIN(date) AS first, COUNT(*) AS n FROM days').get();
+  assert.ok(n < 60, `${n} days from ${first}`);
+});

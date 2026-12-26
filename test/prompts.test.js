@@ -73,6 +73,13 @@ test('many failed prompts still leave seven topics and one spelling prompt at mo
   }
 });
 
+test('a failed prompt is not picked while good ones can fill the day', () => {
+  let state = 7;
+  const coin = () => (state = (state * 48271) % 2147483647) % 100 < 15;
+  const avoid = new Set(pool.filter(coin).map(p => p.id));
+  for (const { date, day } of year(avoid)) assert.equal(count(day, p => avoid.has(p.id)), 0, date);
+});
+
 test('avoiding everything still fills a day without relaxing the spelling cap', () => {
   const day = pickDay(dateOf(0), pool, new Set(), new Set(pool.map(p => p.id)));
   assert.equal(new Set(day.map(p => p.template)).size, 7);

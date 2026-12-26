@@ -15,7 +15,7 @@ npm start    # http://localhost:3000
 
 ### Running without API keys
 
-The game starts without keys. Package prompts work as normal. Open prompts fall back to Wikipedia, which rejects some correct answers and gives no rarity rating, so most accepted answers start at 60 points. Hand-written prompts accept only listed answers.
+The game starts without keys. Package prompts work as normal. Open prompts fall back to Wikipedia, which rejects some correct answers and gives no rarity rating, so most accepted answers start at 60 points. Hand-written prompts accept nothing.
 
 To work on the page without any network calls to a judge, use the test server. It accepts any answer that contains `xqk` and follows the prompt's letter or spelling rule:
 

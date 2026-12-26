@@ -307,7 +307,7 @@ A prompt passes with 7 shared names, including 2 easy ones (tier 1 or 2) and 2 h
 
 The checker needs both providers. It stops once the day's AI calls, players' included, reach 40, or half of `JUDGE_DAILY_CAP` if that is lower. A busy day therefore checks fewer prompts. Prompt ids in [`data/banned-prompts.json`](data/banned-prompts.json) are avoided as well. If a day cannot be filled without them, the avoided ones are allowed back.
 
-When it starts and after each check, the server swaps prompts that failed the depth check, or are banned, out of days after today. Today's set never changes. A swap can leave three prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
+When it starts and after each check, the server swaps prompts that failed the depth check, or are banned, out of days after today. Today's set never changes. A swap can leave three or more prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
 
 ## Configuration
 

@@ -52,7 +52,7 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **A failed prompt gets one more try.** Early scores taken when quota was nearly gone were noise: broad prompts went from 1 shared name to between 9 and 12 when scored again. A failing prompt is avoided at once, scored again after a day, and keeps the better score.
 
-**Weak prompts are swapped out unattended.** When it starts and after each vetting, the server replaces failed and banned prompts in days after today. Manual rerolls were rejected, because the game has to run without anyone watching. A swap can leave three prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
+**Weak prompts are swapped out unattended.** When it starts and after each vetting, the server replaces failed and banned prompts in days after today. Manual rerolls were rejected, because the game has to run without anyone watching. A swap can leave three or more prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
 
 **Today's prompts never change.** Everyone must play the same set, so a swap or a reroll replaces only later days.
 
