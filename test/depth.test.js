@@ -185,14 +185,36 @@ test('the vetter tells product prompts to list product lines, other prompts not'
   assert.ok(!sent[1].includes(PRODUCT_LINES));
 });
 
-test('keyOf keeps every name once, with the average tier and how many models named it', () => {
+test('keyOf keeps every name once, with the average tier, the spread and how many models named it', () => {
   const key = keyOf([names(['Python', 1], ['Rust', 3], ['rust', 3], ['Nim', 5]), names(['python', 2], ['Rust', 4], ['Zig', 4])]);
   assert.deepEqual(key.sort((a, b) => a.key.localeCompare(b.key)), [
-    { key: 'nim', name: 'Nim', tier: 5, models: 1 },
-    { key: 'python', name: 'Python', tier: 2, models: 2 },
-    { key: 'rust', name: 'Rust', tier: 4, models: 2 },
-    { key: 'zig', name: 'Zig', tier: 4, models: 1 },
+    { key: 'nim', name: 'Nim', tier: 5, models: 1, spread: 0 },
+    { key: 'python', name: 'Python', tier: 2, models: 2, spread: 1 },
+    { key: 'rust', name: 'Rust', tier: 4, models: 2, spread: 1 },
+    { key: 'zig', name: 'Zig', tier: 4, models: 1, spread: 0 },
   ]);
+  assert.equal(keyOf([names(['Go', 1]), names(['Go', 4])])[0].spread, 3);
+});
+
+test('the vetter stores how far apart the models rated each name', async () => {
+  const db = openDb(':memory:');
+  const [prompt] = openPrompts();
+  onUpcomingDay(db, prompt);
+  await vetterFor(db, fakeLlm(names(['Go', 1]), names(['Go', 4])), [prompt]).vetNext();
+  assert.equal(db.prepare('SELECT spread FROM answer_key').get().spread, 3);
+});
+
+test('an old answer_key table without spread gains the column and keeps its rows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stackillion-key-'));
+  const file = join(dir, 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec('CREATE TABLE answer_key (prompt_id TEXT, key TEXT, name TEXT NOT NULL, tier INTEGER NOT NULL, models INTEGER NOT NULL, PRIMARY KEY (prompt_id, key))');
+  old.prepare("INSERT INTO answer_key VALUES ('app:has-l', 'slack', 'Slack', 2, 2)").run();
+  old.close();
+  const db = openDb(file);
+  assert.deepEqual({ ...db.prepare('SELECT name, spread FROM answer_key').get() }, { name: 'Slack', spread: null });
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 const NOW = Date.parse('2027-01-01T10:00:00Z');
