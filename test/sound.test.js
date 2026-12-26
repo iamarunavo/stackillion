@@ -50,8 +50,8 @@ function fakeContext({ state = 'running' } = {}) {
 
 const memory = (init = {}) => { const m = new Map(Object.entries(init)); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
-const MOMENTS = s => [() => s.start(), () => s.prompt(), () => s.wrong(), () => s.suggest(),
-  ...[0, 10, 15, 30, 60, 85, 100].map(p => () => s.land(p, 1)), ...[5, 4, 3, 2, 1].map(n => () => s.clock(n)),
+const MOMENTS = s => [() => s.start(), () => s.wrong(), () => s.suggest(),
+  ...[0, 10, 15, 30, 60, 85, 100].map(p => () => s.land(p)),
   ...[0, 1, 2, 3, 4].map(r => () => s.end(r, 1.1))];
 
 // A sound on its own fake context. made() counts the contexts it asked for.
@@ -69,7 +69,7 @@ test('no audio context exists until the first sound', () => {
   assert.equal(made(), 0);
   sound.start();
   assert.equal(made(), 1);
-  sound.prompt();
+  sound.wrong();
   assert.equal(made(), 1);
 });
 
@@ -132,32 +132,20 @@ test('without browser audio or storage, the game is silent and nothing throws', 
   }
 });
 
-test('the clock clicks once per second, only from 5 down to 1', () => {
-  const once = sources(s => s.clock(5));
-  assert.ok(once > 0);
-  assert.equal(sources(s => { for (let i = 0; i < 4; i++) s.clock(5); }), once, 'four ticks in one second click once');
-  assert.equal(sources(s => s.clock(6)), 0);
-  assert.equal(sources(s => s.clock(0)), 0);
-  assert.ok(sources(s => s.clock(3)) > once, 'the alarm beeps from 3 down');
-  assert.equal(sources(s => { s.clock(5); s.clock(25); s.clock(5); }), 2 * once, 'the next prompt counts down again');
-
-  const { sound, ctx } = rig({ stored: { [SOUND_KEY]: 'off' } });
-  sound.clock(5);
-  sound.toggle();
-  sound.clock(5);
-  assert.equal(ctx.started, 0, 'a second that began muted stays quiet');
-  sound.clock(4);
-  assert.ok(ctx.started > 0, 'the next second clicks');
+test('nothing ticks: no countdown, no counter clicks and no sound for a new prompt', () => {
+  const { sound } = rig();
+  assert.equal(sound.clock, undefined);
+  assert.equal(sound.prompt, undefined);
+  assert.equal(sources(s => s.end(0, 1)), sources(s => s.end(0, 0)), 'the final count-up is silent');
+  assert.equal(sources(s => s.land(30, 1)), sources(s => s.land(30)), 'the height count-up is silent');
 });
 
-test('the counter clicks 16 times a second of counting, and not at all without a count', () => {
-  assert.equal(sources(s => s.land(30, 1)) - sources(s => s.land(30, 0)), 16);
-  assert.equal(sources(s => s.end(0, 1)) - sources(s => s.end(0, 0)), 16);
-  assert.equal(sources(s => s.land(0, 1)), sources(s => s.land(0, 0)), 'a miss only powers down');
+test('the final bells wait for the count-up', () => {
+  assert.ok(Math.abs(after(s => s.end(0, 1)).lastStop - after(s => s.end(0, 0)).lastStop - 1) < 1e-9);
 });
 
 test('bigger moments sound bigger', () => {
-  assert.ok(after(s => s.land(100, 0)).lastStop > after(s => s.land(10, 0)).lastStop, 'a 100 rings longer than a 10');
+  assert.ok(after(s => s.land(100)).lastStop > after(s => s.land(10)).lastStop, 'a 100 rings longer than a 10');
   assert.ok(sources(s => s.end(4, 0)) > sources(s => s.end(0, 0)), 'the top rank plays more than the bottom');
 });
 
@@ -168,5 +156,5 @@ test('muting silences sounds that are already playing', () => {
   sound.toggle();
   assert.equal(master.gain.target, 0, 'the end jingle kept playing after mute');
   sound.toggle();
-  assert.equal(master.gain.target, .5, 'unmuting did not restore the volume');
+  assert.equal(master.gain.target, .3, 'unmuting did not restore the volume');
 });
