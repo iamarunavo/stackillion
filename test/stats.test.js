@@ -113,11 +113,11 @@ test('both pages link a tab icon that the server sends as an SVG', async () => {
   }
 });
 
-test('the wait for the next stack runs to midnight UTC after the round', () => {
+test('the wait for the next stack runs to midnight in New York after the round', () => {
   const at = time => untilNext('2027-03-01', Date.parse(time));
-  assert.equal(at('2027-03-01T19:48:00Z'), '4 h 12 min');
-  assert.equal(at('2027-03-01T23:30:30Z'), '30 min', 'part minutes round up');
-  assert.equal(at('2027-03-01T23:00:00Z'), '1 h');
-  assert.equal(at('2027-03-01T23:59:59Z'), '1 min');
-  assert.equal(at('2027-03-02T00:00:00Z'), null);
+  assert.equal(at('2027-03-02T00:48:00Z'), '4 h 12 min');
+  assert.equal(at('2027-03-02T04:30:30Z'), '30 min', 'part minutes round up');
+  assert.equal(at('2027-03-02T04:00:00Z'), '1 h');
+  assert.equal(at('2027-03-02T04:59:59Z'), '1 min');
+  assert.equal(at('2027-03-02T05:00:00Z'), null);
 });

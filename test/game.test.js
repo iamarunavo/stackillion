@@ -469,12 +469,12 @@ test('a player gets one round a day: starting again returns it, with its results
 
 test('a finished round stays finished all day, and the next day brings a new one', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'daily-')), 'test.db');
-  let time = Date.parse('2027-03-01T00:00:00Z');
+  let time = Date.parse('2027-03-01T05:00:00Z');
   const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
   const game = make();
   const { id } = game.start('p');
   for (let i = 0; i < 7; i++) { game.next(id); game.skip(id); }
-  time = Date.parse('2027-03-01T23:59:59Z');
+  time = Date.parse('2027-03-02T04:59:59Z');
   const again = make().start('p');
   assert.equal(again.id, id, 'after a restart too');
   assert.equal(again.results.length, 7);
@@ -531,13 +531,21 @@ test('a long pause between prompts costs no time: the clock starts at next', () 
   assert.equal(game.next(id).remaining, SECONDS);
 });
 
+test('a round stays open through the 25-hour day when the clocks go back', () => {
+  let time = Date.parse('2027-11-07T04:00:00Z');
+  const game = createGame({ db: openDb(':memory:'), now: () => time });
+  const { id } = game.start('p');
+  time = Date.parse('2027-11-08T04:59:00Z');
+  assert.equal(game.start('p').id, id);
+});
+
 test('a session older than a day is gone, after a restart too', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
   let time = Date.parse('2027-03-01T12:00:00Z');
   const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
   const game = make();
   const { id } = game.start('p');
-  time += 86_400_001;
+  time += 25 * 3_600_000 + 1;
   assert.equal(game.next(id).error, 'unknown session');
   assert.equal(make().next(id).error, 'unknown session');
 });

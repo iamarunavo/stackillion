@@ -18,6 +18,7 @@ const FILES = {
   '/app.js': ['public/app.js', 'text/javascript'],
   '/favicon.svg': ['public/favicon.svg', 'image/svg+xml'],
   '/stats.js': ['public/stats.js', 'text/javascript'],
+  '/day.js': ['public/day.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],
   '/rise.js': ['public/rise.js', 'text/javascript'],
   '/motion.js': ['public/motion.js', 'text/javascript'],

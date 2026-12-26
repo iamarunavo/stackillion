@@ -14,7 +14,7 @@ test('the limiter allows up to the limit, then refuses until the window passes',
   assert.equal(limiter.allow('a', 3, 1000), true, 'free again after the window');
 });
 
-test('the daily budget counts per UTC day and survives a restart', () => {
+test('the daily budget counts per New York day and survives a restart', () => {
   const db = openDb(':memory:');
   let t = Date.parse('2027-01-01T10:00:00Z');
   const budget = createBudget({ db, now: () => t, cap: 3 });
@@ -22,7 +22,9 @@ test('the daily budget counts per UTC day and survives a restart', () => {
   budget.spend(2);
   assert.deepEqual([budget.used(), budget.cap], [3, 3]);
   assert.equal(createBudget({ db, now: () => t, cap: 3 }).used(), 3);
-  t += 86_400_000;
+  t = Date.parse('2027-01-02T04:59:59Z');
+  assert.equal(budget.used(), 3, 'midnight UTC does not reset it');
+  t = Date.parse('2027-01-02T05:00:00Z');
   assert.equal(budget.used(), 0, 'a new day starts at zero');
 });
 

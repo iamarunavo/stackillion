@@ -1,5 +1,6 @@
 import { drawDuck, duckPlace, HEIGHT as DUCK_H, isDecember, WIDTH as DUCK_W } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine, untilNext } from './stats.js';
+import { dayAt } from './day.js';
 import { riseFor, liftAt } from './rise.js';
 import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
 import { rnd, createScene } from './scene.js';
@@ -688,7 +689,7 @@ function showNextStack() {
 let finishedToday = false;
 /** The start button says what a click will do: this browser may have today's round open or finished. */
 function labelStart() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = dayAt(Date.now());
   let started;
   try { started = localStorage.getItem(STARTED_KEY); } catch {}
   finishedToday = loadHistory()[today] != null;
