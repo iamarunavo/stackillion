@@ -1,4 +1,5 @@
 // Rank bands and the player's own history. Pure functions: no DOM, no storage, so they are easy to test.
+import { dayEnd } from './day.js';
 
 /** Total-score bands for a 7-prompt round (max 700), with the hat Ducky wears at each rank. */
 export const RANKS = [
@@ -20,9 +21,9 @@ const KEEP_DAYS = 60;
 const DAY = 86_400_000;
 const shift = (date, n) => new Date(Date.parse(date) + n * DAY).toISOString().slice(0, 10);
 
-/** How long until midnight UTC ends `date`, in words, or null once it has. */
+/** How long until the game day `date` ends, in words, or null once it has. */
 export function untilNext(date, now) {
-  const minutes = Math.ceil((Date.parse(shift(date, 1)) - now) / 60_000);
+  const minutes = Math.ceil((dayEnd(date) - now) / 60_000);
   if (minutes <= 0) return null;
   const h = Math.floor(minutes / 60), m = minutes % 60;
   return [h && `${h} h`, m && `${m} min`].filter(Boolean).join(' ');
