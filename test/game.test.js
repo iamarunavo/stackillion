@@ -104,6 +104,28 @@ test('names only one model gave do not count towards the floor', async () => {
   assert.equal((await game.answer(id, 'zork')).points, 10);
 });
 
+test('an answer keeps its tier on another prompt of the topic', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 5 }) });
+  seedKey(db, `${prompt.template}:other`, [{ name: 'Zork', tier: 2 }]);
+  assert.equal((await game.answer(id, 'zork')).points, 30);
+});
+
+test('a joke answer leaves no remembered tier', async () => {
+  const { game, db, id } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 4, joke: true }) });
+  assert.equal((await game.answer(id, 'zork')).points, 15);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM judged_tiers').get().n, 0);
+});
+
+test('the judge is shown topic tiers', async () => {
+  let rated;
+  const judge = async (_prompt, _guess, _calls, _known, r) => { rated = r; return { valid: true, name: 'Zork', tier: 3 }; };
+  const { game, db, id, prompt } = await atOpenPrompt(p => plain(p) && p.id !== `${p.template}:any`, { judge });
+  seedKey(db, prompt.id, [{ name: 'Grok', tier: 2 }]);
+  seedKey(db, `${prompt.template}:any`, [{ name: 'Grok', tier: 4 }]);
+  await game.answer(id, 'zork');
+  assert.deepEqual(rated, [{ name: 'Grok', tier: 4 }]);
+});
+
 /** A fake judge that returns `verdict` and counts how often it is asked. */
 const fakeJudge = verdict => { const f = async () => { f.calls++; return verdict; }; f.calls = 0; return f; };
 
@@ -674,7 +696,7 @@ test('changing the answer key at midday leaves points already given alone', asyn
   assert.equal((await playerAnswers(game, prompt, 'zork')).points, 30);
 });
 
-test('the same prompt on a later date is rated again', async () => {
+test('a live rating stands on later dates', async () => {
   let tier = 2;
   const judge = async () => ({ valid: true, name: 'Zork', tier });
   const { game, db, tick, id, prompt } = await atOpenPrompt(plain, { judge });
@@ -684,7 +706,7 @@ test('the same prompt on a later date is rated again', async () => {
   const later = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
   db.prepare('INSERT OR REPLACE INTO days (date, prompts) VALUES (?, ?)').run(later, JSON.stringify(game.dayPrompts(today)));
   tier = 5;
-  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 100);
+  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 30);
 });
 
 test('fixed points leave the player share, count and rarer hint as they were', async () => {
