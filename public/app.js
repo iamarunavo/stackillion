@@ -372,7 +372,7 @@ async function typingStops() {
 const OUT_OF_TIME = 'Out of time.'; // the server's wording for a late answer too
 const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format(n);
 
-/** Shows a prompt's result, then waits for the player to climb. */
+/** Shows a prompt's result and, once the block lands, the Climb button. Resolves without waiting for the click. */
 async function after(result, message, name, points) {
   const mine = run;
   stopClock();

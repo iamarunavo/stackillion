@@ -133,7 +133,7 @@ test('the round waits after a prompt, with no clock, until Climb is clicked', as
   expect(await page.locator('#dock').boundingBox(), 'the dock must not move or resize').toEqual(dockBefore);
   expect((await climb.boundingBox()).height).toBeGreaterThanOrEqual(44);
 
-  await page.waitForTimeout(3500); // the old automatic move came after 2.2 s
+  await page.waitForTimeout(3500); // long enough that any automatic move would have happened
   await expect(prompt).toHaveText(text);
   await expect(page.locator('#msg')).toHaveText('Skipped.');
   await expect(climb).toBeVisible();
