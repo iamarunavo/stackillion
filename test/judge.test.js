@@ -214,6 +214,14 @@ test('the judge is told to use the shortest common name', async () => {
   assert.match(system, /"Dijkstra", not "Dijkstra's algorithm"/);
 });
 
+test('the judge is told that a kind of thing is a concept and a named product is not', async () => {
+  const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "Framework", "tier": 2}') });
+  await judge(prompt, 'framework');
+  const system = JSON.parse(net.calls.find(c => c.url.includes('j.test')).options.body).messages[0].content;
+  assert.match(system, /asks for a concept, a kind or category of thing in software counts/);
+  assert.match(system, /a specific named product, language or company does not/);
+});
+
 test('the judge sees the names players already gave and is told to reuse one', async () => {
   const { judge, net } = make({ chat: () => chat('{"valid": true, "name": "JavaScript", "tier": 1}') });
   await judge(prompt, 'js', { n: 0 }, ['JavaScript', 'Python']);
