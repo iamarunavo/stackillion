@@ -844,3 +844,11 @@ test('days are repaired after a vetting, and a failed repair does not stop the n
   assert.equal(failed.mock.callCount(), 1);
   assert.equal(logged.mock.callCount(), 1);
 });
+
+test('a skip that arrives after its prompt closed does not cost the next prompt', async () => {
+  const { game, id } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 2 }) });
+  const { index } = game.next(id);
+  await game.answer(id, 'zork');
+  assert.equal(game.skip(id).skipped, true);
+  assert.equal(game.next(id).index, index + 1);
+});
