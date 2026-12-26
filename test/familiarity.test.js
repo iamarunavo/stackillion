@@ -15,18 +15,20 @@ function setup() {
   return { f: createFamiliarity({ db }), seed };
 }
 
-test('the open prompt of a topic sets the tier for its other prompts', () => {
+test('the most common agreed tier in a topic counts on all its prompts', () => {
   const { f, seed } = setup();
   seed('language:any', 'Erlang', 4, 2);
   seed('language:letter-e', 'Erlang', 2, 2);
-  assert.equal(f.tierFor(language, ['Erlang', 'erlang'], 1), 4);
+  assert.equal(f.tierFor(language, ['Erlang', 'erlang'], 1), 2);
+  assert.equal(f.tierFor(web, ['Erlang', 'erlang'], 5), 2);
+  assert.equal(f.agreedTier('language', answerKey('Erlang')), 2);
 });
 
-test('without an open prompt, agreed ratings are averaged', () => {
+test('a more common tier from only one model does not lower an agreed one', () => {
   const { f, seed } = setup();
-  seed('language:has-c', 'C#', 1, 2);
-  seed('language:web', 'C#', 3, 2);
-  assert.equal(f.agreedTier('language', answerKey('C#')), 2);
+  seed('language:any', 'Erlang', 4, 2);
+  seed('language:letter-e', 'Erlang', 1, 1);
+  assert.equal(f.agreedTier('language', answerKey('Erlang')), 4);
 });
 
 test('a live rating is remembered across the topic', () => {

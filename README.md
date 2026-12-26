@@ -118,7 +118,7 @@ An accepted answer always scores one of six values:
 | 85 | Legacy code | 4: known mainly to enthusiasts |
 | 100 | 1 in a stackillion | 5: known mostly to specialists |
 
-Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). An answer has one tier per topic, so it is rated the same on every prompt of that topic. The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later judge rating does not change an answer's tier. A rating by both models or a hand correction does, from the next day.
+Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). An answer has one tier per topic, so it is rated the same on every prompt of that topic. If its prompts were rated differently, the most common tier counts. The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later judge rating does not change an answer's tier. A rating by both models or a hand correction does, from the next day.
 
 This diagram shows where the points come from. A rating by two models wins over the judge's rating of the answer.
 

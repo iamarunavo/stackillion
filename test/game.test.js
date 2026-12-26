@@ -120,10 +120,10 @@ test('the judge is shown topic tiers', async () => {
   let rated;
   const judge = async (_prompt, _guess, _calls, _known, r) => { rated = r; return { valid: true, name: 'Zork', tier: 3 }; };
   const { game, db, id, prompt } = await atOpenPrompt(p => plain(p) && p.id !== `${p.template}:any`, { judge });
-  seedKey(db, prompt.id, [{ name: 'Grok', tier: 2 }]);
-  seedKey(db, `${prompt.template}:any`, [{ name: 'Grok', tier: 4 }]);
+  seedKey(db, prompt.id, [{ name: 'Grok', tier: 4 }]);
+  seedKey(db, `${prompt.template}:any`, [{ name: 'Grok', tier: 2 }]);
   await game.answer(id, 'zork');
-  assert.deepEqual(rated, [{ name: 'Grok', tier: 4 }]);
+  assert.deepEqual(rated, [{ name: 'Grok', tier: 2 }]);
 });
 
 /** A fake judge that returns `verdict` and counts how often it is asked. */
