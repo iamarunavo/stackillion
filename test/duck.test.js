@@ -90,7 +90,7 @@ test('Santa season is December only', () => {
   assert.equal(isDecember(new Date(2027, 10, 30)), false);
 });
 
-// Canvas sizes, the highest a settled tower's top can sit, and a three-line prompt card, all in canvas pixels.
+// Canvas sizes, sample heights for a settled tower's top (highest first), and a three-line prompt card, all in canvas pixels.
 const SCREENS = [
   { name: 'phone 390x844', width: 130, tops: [101, 160, 214], blockWidth: 54, card: { right: 125, bottom: 51 } },
   { name: 'short 1280x620', width: 320, tops: [56, 80, 105], blockWidth: 64, card: { right: 99, bottom: 34 } },

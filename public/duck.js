@@ -128,7 +128,7 @@ const headphones = ([light, mid, dark, hole]) => ({ x: 12, y: 7, rows: [
 ].map(row => row.replace(/[LMDX]/g, ch => ({ L: light, M: mid, D: dark, X: hole })[ch])) });
 const HEADPHONES = headphones('HteT');
 
-// Hats go over the headphones, so a hat hides the band and leaves the ear cup showing.
+// Drawn over the headphones. The tall hats hide the band but leave the ear cup showing.
 export const HATS = {
   none: [],
   hardhat: [{ x: 8, y: 3, rows: [

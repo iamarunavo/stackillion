@@ -293,7 +293,7 @@ function draw(ms) {
     glowRect(x, y, 2, 2, p.c);
   }
   if (open) {
-    moveCrane(ms, Math.min(top, ground - 4), bw); // the crane stays put while the view climbs past the tower
+    moveCrane(ms, Math.min(top, ground - 4), bw); // stops at ground level when the view climbs past the tower
     const hx = Math.round(crane.x), hy = Math.round(crane.y), half = 14;
     glowRect(hx, 0, 1, hy, '#f6ead0', .5);
     glowRect(hx - half, hy, half * 2, 2, '#f6ead0', .5);
