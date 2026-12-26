@@ -18,7 +18,9 @@ Everyone gets the same seven prompts each day. The game is plain JavaScript on N
 2. A wrong answer costs nothing but time, so you can try again until the clock runs out. A close misspelling gets "Did you mean X?"
 3. A correct answer drops a block on your stack. Rarer answers score more and make taller blocks. Skipping or running out of time scores 0.
 4. The game shows what share of players gave your answer, or "Nobody else has said this yet." It then waits until you click **▲ Climb**. The clock does not run during the pause. After the last prompt, the button says **▲ See your stack**.
-5. The result screen shows your total out of 700, your rank and your last 14 days.
+5. The result screen shows your total out of 700, your rank and your last 14 days. You get one round a day, so it counts down to the next stack at midnight UTC.
+
+Reloading the page never restarts a round. It carries on from the same prompt, and an open prompt's clock keeps running.
 
 This diagram shows the states of a round. The clock runs only while a prompt is open or an answer is being checked.
 
@@ -143,6 +145,7 @@ erDiagram
     plays {
         text date PK
         text player PK "random browser id"
+        text session "that day's round"
     }
     answers {
         text prompt_id PK
@@ -185,7 +188,7 @@ erDiagram
     }
 ```
 
-`sessions` keeps a round for an hour, so a server restart does not end it. `cache` holds judge verdicts, package records and the daily count of judge calls.
+`sessions` keeps a round for a day, so a reload or a server restart does not end it, and `plays` links each player to their round. `cache` holds judge verdicts, package records and the daily count of judge calls.
 
 ## Scoring
 
@@ -349,7 +352,7 @@ Reroll after the vetter has scored more prompts, or after changing topics or ban
 - **Prompts are picked two weeks ahead.** A prompt that later fails the depth check stays in its day until someone runs a reroll by hand.
 - **Package scores follow downloads.** Downloads include installs as a dependency, so an obscure package can look popular. Prompts such as "a package for testing" match words in the package's description, which can be wrong both ways.
 - **One server, one disk, one region.** There is no failover. Fly takes daily snapshots of the volume, but there is no copy outside Fly. Request limits are kept in memory and reset on a restart.
-- **No accounts.** Your history and player id are in the browser's `localStorage`. Clearing it, or using another browser, makes you a new player, so one person can skew the player counts.
+- **No accounts.** Your history and player id are in the browser's `localStorage`. Clearing it, or using another browser, makes you a new player. That allows a second round on the same day, so one person can skew the player counts.
 - **Few players so far.** Their answers barely move the scores yet.
 - **English only.**
 

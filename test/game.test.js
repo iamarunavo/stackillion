@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { blend, packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
 import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
@@ -430,7 +431,7 @@ test('when the day\'s checks are used up the player is told to come back tomorro
   assert.equal((await game.answer(id, 'zz thing')).reason, "Today's checks are used up. Come back tomorrow.");
 });
 
-test('only a player\'s first round of the day adds to the player counts', async () => {
+test('each player\'s round adds to the player counts once', async () => {
   const { game, db } = setup({ judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
   const counted = () => db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM answers').get().n;
   const play = async player => {
@@ -441,13 +442,61 @@ test('only a player\'s first round of the day adds to the player counts', async 
   };
   assert.ok((await play('player-1')).correct);
   assert.equal(counted(), 1);
-  const again = await play('player-1');
-  assert.ok(again.correct && again.points > 0, 'a second round still scores');
-  assert.equal(counted(), 1, 'but is not counted');
   await play('player-2');
   assert.equal(counted(), 2);
   await play(undefined);
   assert.equal(counted(), 3, 'a round with no player id counts');
+});
+
+test('a player gets one round a day: starting again returns it, with its results and running clock', async () => {
+  const { game, db, tick } = setup({ judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  const first = game.start('player-1');
+  assert.deepEqual(first.results, []);
+  game.next(first.id);
+  const { points } = await game.answer(first.id, solve(game.dayPrompts(first.date)[0]));
+  game.next(first.id);
+  game.skip(first.id);
+  game.next(first.id);
+  tick(10_000);
+  const again = game.start('player-1');
+  assert.equal(again.id, first.id);
+  assert.deepEqual(again.results, [{ name: 'Zork', points }, { name: null, points: 0 }]);
+  assert.equal(game.next(again.id).index, 2);
+  assert.equal(game.next(again.id).remaining, SECONDS - 10, 'a reload does not reset the clock');
+  assert.notEqual(game.start('player-2').id, first.id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM plays').get().n, 2);
+});
+
+test('a finished round stays finished all day, and the next day brings a new one', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'daily-')), 'test.db');
+  let time = Date.parse('2027-03-01T00:00:00Z');
+  const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
+  const game = make();
+  const { id } = game.start('p');
+  for (let i = 0; i < 7; i++) { game.next(id); game.skip(id); }
+  time = Date.parse('2027-03-01T23:59:59Z');
+  const again = make().start('p');
+  assert.equal(again.id, id, 'after a restart too');
+  assert.equal(again.results.length, 7);
+  assert.deepEqual(game.next(id), { done: true });
+  time += 1000;
+  const tomorrow = game.start('p');
+  assert.equal(tomorrow.date, '2027-03-02');
+  assert.deepEqual(tomorrow.results, []);
+});
+
+test('a player who played before rounds were remembered gets one more, uncounted', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'plays-')), 'old.db');
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE plays (date TEXT, player TEXT, PRIMARY KEY (date, player)); INSERT INTO plays VALUES ('2027-03-01', 'p')");
+  old.close();
+  const db = openDb(path);
+  const game = createGame({ db, now: () => Date.parse('2027-03-01T12:00:00Z'), judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  const { id, date } = game.start('p');
+  game.next(id);
+  assert.ok((await game.answer(id, solve(game.dayPrompts(date)[0]))).correct);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM answers').get().n, 0);
+  assert.equal(game.start('p').id, id);
 });
 
 test('a restart resumes a round with the same prompt and deadline', async () => {
@@ -482,13 +531,13 @@ test('a long pause between prompts costs no time: the clock starts at next', () 
   assert.equal(game.next(id).remaining, SECONDS);
 });
 
-test('a session older than an hour is gone, after a restart too', () => {
+test('a session older than a day is gone, after a restart too', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
   let time = Date.parse('2027-03-01T12:00:00Z');
   const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
   const game = make();
   const { id } = game.start('p');
-  time += 3_600_001;
+  time += 86_400_001;
   assert.equal(game.next(id).error, 'unknown session');
   assert.equal(make().next(id).error, 'unknown session');
 });

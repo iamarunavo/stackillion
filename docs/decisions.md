@@ -48,7 +48,7 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **The vetter stops at 40 calls.** It shares the main model's free daily requests with players, and players come first. It counts only answered calls and pauses for 15 minutes after a miss.
 
-**Only a browser's first round of the day counts.** Without accounts, a random id in `localStorage` is the simplest limit on one person skewing the counts. Later rounds still score.
+**One round a day for each browser.** The server links a random id in `localStorage` to that day's round, so starting again returns the same round with its clock still running. Limiting by address was rejected, because people on one network share it. Clearing the browser's data still gets a new round, which only accounts would prevent.
 
 **The proxy header is trusted only when configured.** Anyone can send `X-Forwarded-For`. On Fly.io the server reads `Fly-Client-IP`, which Fly's proxy sets.
 

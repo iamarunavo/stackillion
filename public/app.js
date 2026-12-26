@@ -1,5 +1,5 @@
 import { cranePlace, drawDuck, HEIGHT as DUCK_H, isDecember, LEG, WIDTH as DUCK_W } from './duck.js';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine, untilNext } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
 import { rnd, createScene } from './scene.js';
@@ -444,7 +444,7 @@ async function giveUp(message) {
 function fail(error) {
   stopClock();
   lock(false);
-  $('msg').textContent = error.limited ? error.message : `Lost the game server (${error.message}). Reload to start again.`;
+  $('msg').textContent = error.limited ? error.message : `Lost the game server (${error.message}). Reload to carry on.`;
 }
 
 function reject(reason) {
@@ -484,7 +484,8 @@ $('f').onsubmit = async e => {
 };
 $('skip').onclick = e => { if (e.detail < 2) giveUp('Skipped.'); }; // a double click on Climb ends on Skip
 
-function finish() {
+/** Ends the round. A round that was already finished goes straight to its result, with no sound. */
+function finish(seen = false) {
   stopClock();
   $('dock').hidden = $('card').hidden = true;
   pan = { start: performance.now(), from: cam };
@@ -493,16 +494,17 @@ function finish() {
     if (mine !== run) return;
     $('end').hidden = false;
     renderResult();
-    sound.end(rankFor(score).index, still ? 0 : 1.1);
+    if (!seen) sound.end(rankFor(score).index, still ? 0 : 1.1);
     $('end').scrollTop = 0;
     $('copy').focus();
-  }, still ? 0 : 2600);
+  }, still || seen ? 0 : 2600);
 }
 
 // ---- Result screen -------------------------------------------------------------------------------------------
 const HISTORY_KEY = 'stackillion.history';
 const PLAYER_KEY = 'stackillion.player';
-/** A random id kept in this browser, so only its first round of the day adds to player counts. */
+const STARTED_KEY = 'stackillion.started'; // the date of the last round started here
+/** A random id kept in this browser, so the server can find its round of the day. */
 function playerId() {
   try {
     let player = localStorage.getItem(PLAYER_KEY);
@@ -576,6 +578,8 @@ function renderResult() {
     ? 'This is the first day on your skyline. Come back tomorrow and it starts to grow.'
     : `Best ${best(history)} pts · ${inARow} day${inARow === 1 ? '' : 's'} in a row · ${played} days played`;
 
+  showNextStack();
+  countdown = setInterval(showNextStack, 1000);
   fitCharts();
   $('share').hidden = !navigator.share;
   const state = !score ? 'sad' : rank.index >= 2 ? 'cheer' : 'idle';
@@ -626,8 +630,39 @@ function drawEnd(ms) {
   rect(hc, chartW - 5, 25, 5, 1, '#f6ead0');
 }
 
+/** Puts back the blocks of a round this player already started. */
+function rebuild(results) {
+  for (const { name, points } of results) {
+    addBlock(name ?? 'missed', points);
+    Object.assign(blocks.at(-1), { hit: true, shown: points, start: -1e9 });
+    score += points;
+  }
+  shownMetres = score * METRES_PER_POINT;
+}
+
+let countdown = null;
+function showNextStack() {
+  const wait = untilNext(date, Date.now());
+  setText($('nextStack'), wait ? `Next stack in ${wait}` : "Today's stack is ready.");
+  $('again').hidden = wait != null;
+}
+
+let finishedToday = false;
+/** The start button says what a click will do: this browser may have today's round open or finished. */
+function labelStart() {
+  const today = new Date().toISOString().slice(0, 10);
+  let started;
+  try { started = localStorage.getItem(STARTED_KEY); } catch {}
+  finishedToday = loadHistory()[today] != null;
+  if (finishedToday) $('start').textContent = "▲ See today's stack";
+  else if (started === today) $('start').textContent = '▲ Carry on';
+}
+labelStart();
+
 async function begin() {
-  sound.start();
+  if (!finishedToday) sound.start();
+  finishedToday = false; // the next click starts a new day's round
+  clearInterval(countdown);
   run++;
   stopClock();
   for (const b of blocks) b.tag.remove();
@@ -639,7 +674,11 @@ async function begin() {
   $('copied').textContent = '';
   lock(true);
   try {
-    ({ id, date, number: stackNumber } = await api('start', { player: playerId() }));
+    let results;
+    ({ id, date, number: stackNumber, results } = await api('start', { player: playerId() }));
+    try { localStorage.setItem(STARTED_KEY, date); } catch {}
+    rebuild(results);
+    if (results.length === total) return finish(true);
     await ask();
   } catch (error) { fail(error); }
 }

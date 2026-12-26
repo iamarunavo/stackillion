@@ -117,7 +117,42 @@ test('a full round: the stack grows after each landing and the result panel is c
   await page.locator('#end').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await shot(page, testInfo, 'result-scrolled');
 
+  await expect(page.locator('#nextStack')).toHaveText(/^Next stack in \d/);
+  await expect(page.locator('#again')).toBeHidden();
+  const total = await page.locator('#total').textContent();
+  await page.reload();
+  await expect(page.locator('#start')).toHaveText("▲ See today's stack");
+  await page.locator('#start').click();
+  await expect(page.locator('#end')).toBeVisible();
+  await expect(page.locator('#log li')).toHaveCount(7);
+  await expect(page.locator('#total')).toHaveText(total);
+  await expect(page.locator('#dock')).toBeHidden();
+});
+
+test('a reload in the middle of a round carries on from the same place', async ({ page }) => {
+  const { climb } = await startRound(page);
+  await page.locator('#skip').click();
+  await climb.click();
+  await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
+  await page.reload();
+  await expect(page.locator('#start')).toHaveText('▲ Carry on');
+  await page.locator('#start').click();
+  await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
+  await expect(page.locator('.tag:visible')).toHaveText(['missed']);
+});
+
+test('the result screen offers the new stack once the day has turned', async ({ page }) => {
+  await page.route('**/api/start', async route => {
+    const reply = await (await route.fetch()).json();
+    const results = Array.from({ length: 7 }, () => ({ name: null, points: 0 }));
+    await route.fulfill({ json: { ...reply, date: '2026-12-24', results } });
+  });
+  await page.goto('/');
+  await page.locator('#start').click();
+  await expect(page.locator('#nextStack')).toHaveText("Today's stack is ready.");
+  await page.unroute('**/api/start');
   await page.locator('#again').click();
+  await expect(page.locator('#num')).toHaveText('Prompt 1 of 7');
   await expect(page.locator('#height')).toHaveText('0 m');
 });
 
@@ -206,7 +241,7 @@ test('a session that expired during the pause shows the error and does not hang'
   await expect(climb).toBeFocused();
   await page.route('**/api/next', route => route.fulfill({ status: 409, json: { error: 'unknown session' } }));
   await climb.click();
-  await expect(page.locator('#msg')).toHaveText('Lost the game server (unknown session). Reload to start again.');
+  await expect(page.locator('#msg')).toHaveText('Lost the game server (unknown session). Reload to carry on.');
   await expect(climb).toBeVisible();
 
   await page.unroute('**/api/next');
