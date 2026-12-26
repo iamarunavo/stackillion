@@ -2,5 +2,11 @@
   { "name": "Grok", "tier": 2, "topics": ["ai", "app"] },
   { "name": "Perplexity", "tier": 2, "topics": ["ai", "app", "company"] },
   { "name": "Cursor", "tier": 3, "topics": ["ai", "app", "editor"] },
-  { "name": "Lovable", "tier": 3, "topics": ["ai", "app", "company", "tools"] }
+  { "name": "Lovable", "tier": 3, "topics": ["ai", "app", "company", "tools"] },
+  { "name": "Stardew Valley", "tier": 2, "topics": ["videogame"] },
+  { "name": "Hollow Knight", "tier": 3, "topics": ["videogame"] },
+  { "name": "Disco Elysium", "tier": 3, "topics": ["videogame"] },
+  { "name": "Dwarf Fortress", "tier": 3, "topics": ["videogame"] },
+  { "name": "Domain-driven design", "tier": 3, "topics": ["concept"] },
+  { "name": "Ada", "tier": 4, "topics": ["language"] }
 ]
