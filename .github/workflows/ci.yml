@@ -1,0 +1,67 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, phone, reduced-motion]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e -- --project=${{ matrix.project }}
+      - name: Keep the browser report if something fails
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-${{ matrix.project }}
+          path: .verify/
+          include-hidden-files: true
+          retention-days: 7
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: |
+          # scripts/ is not in the repository, but the Dockerfile copies it
+          mkdir -p scripts
+          docker build -t stackillion .
+      - name: Check that it starts
+        run: |
+          docker run -d --name app -p 3000:3000 stackillion
+          curl -fsS -o /dev/null --retry 10 --retry-delay 1 --retry-all-errors http://localhost:3000/
+      - name: Show the app log if something fails
+        if: failure()
+        run: docker logs app
