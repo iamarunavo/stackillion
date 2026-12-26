@@ -91,3 +91,16 @@ test('a one-model rating is averaged with the judge', () => {
 test('every open prompt id starts with its topic', () => {
   for (const p of buildPool().filter(p => p.kind === 'open')) assert.ok(p.id.startsWith(`${p.template}:`), p.id);
 });
+
+test('ratings from one model on several prompts are averaged', () => {
+  const { f, seed } = setup();
+  seed('language:any', 'Zork', 1, 1);
+  seed('language:web', 'Zork', 3, 1);
+  assert.equal(f.tierFor(language, ['Zork', 'zork'], undefined), 2);
+});
+
+test('an answer the judge did not rate takes an agreed tier from its topic', () => {
+  const { f, seed } = setup();
+  seed('language:web', 'Zork', 4, 2);
+  assert.equal(f.tierFor(language, ['Zork', 'zork'], undefined), 4);
+});
