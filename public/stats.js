@@ -56,5 +56,15 @@ export function cleanHistory(raw) {
   return clean;
 }
 
+/**
+ * What the crowd did with an accepted answer. `share` is a rounded percentage, null when nobody has answered the
+ * prompt; `same` is how many gave this answer before, because a share of 0 can still be a few players.
+ */
+export function crowdLine({ share, same }) {
+  if (share == null) return 'First answer on record.';
+  if (!same) return 'Nobody else has said this yet.';
+  return share ? `${share}% of players said it.` : 'Less than 1% of players said it.';
+}
+
 /** A block's tier, from 0 for a miss and 1 for Boilerplate up to 6 for "1 in a stackillion". 2 is the "too clever" joke answer. */
 export const rarity = pts => !pts ? 0 : pts >= 92 ? 6 : pts >= 72 ? 5 : pts >= 45 ? 4 : pts >= 22 ? 3 : pts >= 12 ? 2 : 1;

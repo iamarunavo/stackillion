@@ -1,5 +1,5 @@
 import { drawDuck, isDecember } from './duck.js';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity } from './stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
@@ -445,7 +445,7 @@ $('f').onsubmit = async e => {
       $('a').select();
       return;
     }
-    const facts = [r.share == null ? 'First answer on record.' : `${r.share}% of players said it.`];
+    const facts = [crowdLine(r)];
     if (r.downloads != null) facts.push(`${compact(r.downloads)} downloads a week.`);
     if (r.rarer) facts.push(`Rarer: ${r.rarer}.`);
     await after(r, facts.join(' '), r.name, r.points);
