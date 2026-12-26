@@ -281,7 +281,7 @@ A prompt is deep enough with 7 shared names, including 2 easy ones (tier 1 or 2)
 
 The vetter needs both providers. It stops at 40 calls a day, or at half of `JUDGE_DAILY_CAP` if that is lower. Players' calls count towards that number, so a busy day scores fewer prompts. Prompt ids in [`data/banned-prompts.json`](data/banned-prompts.json) are avoided as well. If a day cannot be filled without them, the avoided ones are allowed back.
 
-After each vetting, the server swaps prompts that failed the depth check, or are banned, out of days after today. Today's set never changes. A swap can leave three prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
+When it starts and after each vetting, the server swaps prompts that failed the depth check, or are banned, out of days after today. Today's set never changes. A swap can leave three prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
 
 ## Configuration
 
@@ -371,7 +371,7 @@ At start-up the server runs SQLite's `quick_check` on the upload. If it passes, 
 | List answers the two models rated far apart | `fly ssh console -C "node /app/scripts/review-tiers.mjs"` |
 | Count the rows in each table | `fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db"` |
 
-The server swaps out failed and banned prompts by itself after each vetting. Reroll after changing topics or prompts, or to apply a ban when the vetter is off. Today's prompts never change. For a local database, use `npm run preview-days` and `npm run preview-days -- --reroll`.
+The server swaps out failed and banned prompts by itself when it starts and after each vetting. Reroll after changing topics or prompts. Today's prompts never change. For a local database, use `npm run preview-days` and `npm run preview-days -- --reroll`.
 
 ## Limitations
 

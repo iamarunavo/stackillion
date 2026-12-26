@@ -90,7 +90,7 @@ To remove a prompt, delete its line. To keep any prompt out of new days, includi
 ["hardware:any", "web:browser"]
 ```
 
-A saved day holds its own copy of each prompt. The server swaps banned prompts out of days after today after its next vetting. If the vetter is off, run `npm run preview-days -- --reroll`. A deleted prompt that is not banned stays in saved days until a reroll.
+A saved day holds its own copy of each prompt. The server swaps banned prompts out of days after today when it next starts, so a deploy applies a ban. A deleted prompt that is not banned stays in saved days until a reroll.
 
 Check the result:
 
