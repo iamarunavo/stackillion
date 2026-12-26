@@ -1,4 +1,4 @@
-import { drawDuck, isDecember } from './duck.js';
+import { cranePlace, drawDuck, HEIGHT as DUCK_H, isDecember, LEG, WIDTH as DUCK_W } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { createSound } from './sound.js';
@@ -43,8 +43,27 @@ const glowRect = (x, y, w, h, c, strength = 1) => {
 };
 function glowingDuck(x, y, scale, options) {
   drawDuck(g, x, y, scale, options);
+  // Take the city lights behind Ducky out of the glow, or they shine through the body.
+  gl.globalAlpha = 1;
+  gl.globalCompositeOperation = 'destination-out';
+  drawDuck(gl, x, y, scale, options);
+  gl.globalCompositeOperation = 'source-over';
   gl.globalAlpha = .2;
   drawDuck(gl, x, y, scale, options);
+}
+// The crane carries Ducky above the tower and swings aside while an answer is handled, so the block has a clear drop.
+let crane = null, card = { right: 0, bottom: 0 };
+new ResizeObserver(() => { card = $('card').getBoundingClientRect(); }).observe($('card'));
+
+function moveCrane(ms, top, bw) {
+  const dt = crane ? ms - crane.ms : 1e9;
+  const ease = (from, to, tau) => still || !crane ? to : from + (to - from) * (1 - Math.exp(-dt / tau));
+  const aside = ease(crane?.aside, busy ? 1 : 0, busy ? 40 : 220);
+  const place = cranePlace({
+    width: W, top, blockWidth: bw, aside, sway: still ? 0 : Math.sin(ms / 700) * 10,
+    card: { right: card.right / S, bottom: card.bottom / S },
+  });
+  crane = { ms, aside, x: place.x, y: ease(crane?.y, place.y, 90) };
 }
 const towerH = () => blocks.reduce((s, b) => s + b.h, 0);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -244,7 +263,10 @@ function draw(ms) {
 
   const bw = Math.min(64, W * .42 | 0), x = (W - bw) / 2 | 0;
   glowRect(x - 8, gy - 4, bw + 16, 4, '#f6ead0', .4);
-  if (!$('title').hidden) glowingDuck(W / 2 - 16, gy - 4 - 28, 2, { hat: HAT, ms, still });
+  if (!$('title').hidden) {
+    const scale = H < 190 ? 1 : 2; // short windows have no room for the big one under the title
+    glowingDuck((W - DUCK_W * scale) / 2, gy - 4 - DUCK_H * scale, scale, { hat: HAT, ms, still });
+  }
   let top = gy - 4;
   for (const b of blocks) {
     top -= b.h;
@@ -284,15 +306,16 @@ function draw(ms) {
     glowRect(p.x, p.y, 2, 2, p.c);
   }
   if (open) {
-    const hx = W / 2 + (still ? 0 : Math.sin(ms / 700) * 10), hy = Math.max(14, top - 30);
+    moveCrane(ms, Math.min(top, ground - 4), bw); // the crane stays put while the view climbs past the tower
+    const hx = Math.round(crane.x), hy = Math.round(crane.y), half = 14;
     glowRect(hx, 0, 1, hy, '#f6ead0', .5);
-    glowRect(hx - 5, hy, 11, 2, '#f6ead0', .5);
-    glowRect(hx - 5, hy + 2, 2, 4, '#f6ead0', .5);
-    glowRect(hx + 4, hy + 2, 2, 4, '#f6ead0', .5);
+    glowRect(hx - half, hy, half * 2, 2, '#f6ead0', .5);
+    glowRect(hx - half, hy + 2, 2, LEG - 2, '#f6ead0', .5);
+    glowRect(hx + half - 2, hy + 2, 2, LEG - 2, '#f6ead0', .5);
     // Ducky rides the crane hook and reacts to each answer.
     const state = ms < mood.until ? mood.state : left > 0 && left <= 5 && !busy ? 'worried' : 'idle';
-    glowingDuck(hx - 8, hy - 14, 1, { state, hat: HAT, ms, still });
-  }
+    glowingDuck(hx - DUCK_W / 2, hy - DUCK_H, 1, { state, hat: HAT, ms, still });
+  } else crane = null;
   if (view) drawEnd(ms);
   requestAnimationFrame(draw);
 }
@@ -564,8 +587,8 @@ function drawEnd(ms) {
   if ($('total').textContent !== line) $('total').textContent = line;
 
   const m = $('mini').getContext('2d');
-  m.clearRect(0, 0, 80, 80);
-  drawDuck(m, 0, 0, 5, { state: view.state, hat: view.hat, ms, still });
+  m.clearRect(0, 0, DUCK_W, DUCK_H + 4);
+  drawDuck(m, 0, 4, 1, { state: view.state, hat: view.hat, ms, still });
 
   const r = $('racks').getContext('2d');
   r.clearRect(0, 0, chartW, 30);
