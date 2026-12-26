@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { openDb } from '../lib/game.js';
+import { createApp } from '../server.js';
 
 const serverFile = fileURLToPath(new URL('../server.js', import.meta.url));
 const slow = { timeout: 20_000 };
@@ -138,3 +141,59 @@ for (const [kind, writeUpload] of Object.entries(unusableUploads)) {
     assert.ok(!existsSync(`${db}.restore`));
   });
 }
+
+/** A plain GET that shows the raw bytes: fetch() would undo the compression. */
+const get = (port, path, headers = {}) => new Promise((resolve, reject) => {
+  request({ port, path, headers }, res => {
+    const chunks = [];
+    res.on('data', chunk => chunks.push(chunk));
+    res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+  }).on('error', reject).end();
+});
+
+async function withApp(run) {
+  const app = createApp({ next: () => ({ done: true }) }).listen(0);
+  await once(app, 'listening');
+  try { await run(app.address().port); } finally { app.close(); }
+}
+
+test('page files are compressed for browsers that accept it, and plain for the rest', () => withApp(async port => {
+  const plain = await get(port, '/app.js');
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.equal(plain.headers.vary, 'accept-encoding');
+  assert.match(plain.headers['content-type'], /^text\/javascript/);
+  const unpack = { br: brotliDecompressSync, gzip: gunzipSync };
+  for (const [accept, encoding] of [['gzip, deflate, br, zstd', 'br'], ['gzip', 'gzip'], ['br;q=0, gzip;q=0.5', 'gzip']]) {
+    const res = await get(port, '/app.js', { 'accept-encoding': accept });
+    assert.equal(res.headers['content-encoding'], encoding, accept);
+    assert.ok(res.body.length < plain.body.length / 2, `${encoding} should at least halve the file`);
+    assert.deepEqual(unpack[encoding](res.body), plain.body);
+  }
+  for (const accept of ['identity', 'deflate', 'gzip;q=0']) assert.equal((await get(port, '/app.js', { 'accept-encoding': accept })).headers['content-encoding'], undefined, accept);
+}));
+
+test('an unchanged page file costs a 304, and the browser always asks first', () => withApp(async port => {
+  const first = await get(port, '/', { 'accept-encoding': 'br' });
+  assert.equal(first.headers['cache-control'], 'no-cache');
+  const again = await get(port, '/', { 'accept-encoding': 'br', 'if-none-match': first.headers.etag });
+  assert.equal(again.status, 304);
+  assert.equal(again.body.length, 0);
+  assert.equal(again.headers.etag, first.headers.etag);
+  assert.equal((await get(port, '/', { 'if-none-match': 'W/"other"' })).status, 200);
+  assert.notEqual((await get(port, '/app.js')).headers.etag, first.headers.etag);
+}));
+
+test('API replies are never stored, and only listed files are served', () => withApp(async port => {
+  const res = await fetch(`http://localhost:${port}/api/next`, { method: 'POST', body: '{}' });
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('etag'), null);
+  for (const path of ['/server.js', '/../server.js', '/public/app.js', '/constructor']) assert.equal((await get(port, path)).status, 404, path);
+}));
+
+test('the page preloads every module the game imports, so they do not load one after another', () => {
+  const read = name => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
+  const preloaded = [...read('index.html').matchAll(/<link rel="modulepreload" href="\/([^"]+)">/g)].map(m => m[1]);
+  const needed = new Set(['app.js']);
+  for (const file of needed) for (const [, name] of read(file).matchAll(/^import .* from '\.\/([^']+)';$/gm)) needed.add(name);
+  assert.deepEqual(preloaded.sort(), [...needed].sort());
+});
