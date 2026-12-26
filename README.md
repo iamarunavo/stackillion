@@ -1,161 +1,373 @@
 # Stackillion
 
-A daily tech rarity game. Seven prompts, 25 seconds each. The rarer your correct
-answer, the taller the container your crane drops on the stack.
+A daily tech trivia game where a correct answer scores more when fewer people would think of it.
 
-Inspired by [Krillion](https://www.krillion.org/). The difference: package
-answers are checked live against npm and PyPI.
+**Play it: [stackillion.fly.dev](https://stackillion.fly.dev)**
 
-## Run it
+![A round in progress: the prompt is top left, five answered blocks are stacked in the middle, and the answer box shows the clock, height and score](docs/images/mid-round.png)
 
-Needs Node 22.13 or newer. Running the game needs no packages. The browser tests use Playwright, a dev dependency (see below).
+![The result screen: rank, total score and the points for each of the seven answers](docs/images/result.png)
+
+Everyone gets the same seven prompts each day. The game is plain JavaScript on Node's built-in modules, with no packages to install to run it. The idea comes from [Krillion](https://www.krillion.org/).
+
+**Contents:** [How a round works](#how-a-round-works) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Scoring](#scoring) · [Prompts and the depth check](#prompts-and-the-depth-check) · [Configuration](#configuration) · [Project structure](#project-structure) · [Testing](#testing) · [Deployment](#deployment) · [Running it day to day](#running-it-day-to-day) · [Limitations](#limitations) · [Results](#results) · [Contributing](#contributing) · [License](#license)
+
+## How a round works
+
+1. You see a prompt, such as "Name a Git command" or "Name an npm package that starts with C", and have 25 seconds to answer.
+2. A wrong answer costs nothing but time, so you can try again until the clock runs out. A close misspelling gets "Did you mean X?"
+3. A correct answer drops a block on your stack. Rarer answers score more and make taller blocks. Skipping or running out of time scores 0.
+4. The game shows what share of players gave your answer, or "Nobody else has said this yet." It then waits until you click **▲ Climb**. The clock does not run during the pause. After the last prompt, the button says **▲ See your stack**.
+5. The result screen shows your total out of 700, your rank and your last 14 days.
+
+This diagram shows the states of a round. The clock runs only while a prompt is open or an answer is being checked.
+
+```mermaid
+stateDiagram-v2
+    state "Prompt open, 25 s clock" as Open
+    state "Checking the answer" as Checking
+    state "Block lands, clock stopped" as Landed
+    state "Waiting for the player" as Paused
+    state "Result screen" as Result
+    [*] --> Open: Start stacking
+    Open --> Checking: submit
+    Checking --> Open: not accepted
+    Checking --> Landed: accepted
+    Open --> Landed: skip or time out
+    Landed --> Paused
+    Paused --> Open: ▲ Climb
+    Paused --> Result: ▲ See your stack
+    Result --> [*]
+```
+
+## Quick start
+
+You need Node 22.13 or newer.
 
 ```bash
+git clone https://github.com/iamarunavo/stackillion.git
+cd stackillion
 npm start
 ```
 
-Open http://localhost:3000. `PORT` and `DB_PATH` change the port and database file.
+Open <http://localhost:3000>. The database file is created on the first start.
 
-```bash
-npm test
-npm run check
-```
-
-`npm run check` generates a year of days and fails if a prompt repeats within 30
-days or a template appears twice in a day.
-
-### Browser tests
-
-```bash
-npm ci
-npm run test:e2e
-```
-
-`npm run test:e2e` starts the game with a stub judge (`e2e/server.mjs`, no network or API key) on an in-memory database and plays a full round in
-Chrome three ways: desktop, phone size and reduced motion. It checks that the stack grows
-only after a block lands, that prompts are not in the pixel font, and that the result panel
-is complete, then leaves screenshots and an HTML report in `.verify/`. It uses the Chrome
-installed on your machine; without Chrome, run `npx playwright install chromium` and
-remove `channel: 'chrome'` from `playwright.config.mjs`. `npm run verify` runs the
-unit tests, the day check and the browser tests together.
-
-## How it works
-
-| File | Job |
-| --- | --- |
-| `lib/prompts.js` | Builds prompts from topics and twists, and picks seven per day |
-| `lib/judge.js` | Decides whether an answer is real and how rare it is |
-| `lib/listed.js` | Looks up the answers whose tier is set by hand |
-| `lib/llm.js` | Asks the configured model providers in order |
-| `lib/limits.js` | Request limits per visitor and the daily budget of outside calls |
-| `lib/depth.js` | Scores how many answers a prompt has |
-| `lib/match.js` | Scoring maths |
-| `lib/packages.js` | npm and PyPI lookups with a SQLite cache |
-| `lib/game.js` | Sessions, the clock, checking and player counts |
-| `server.js` | Serves the page and four API routes |
-| `public/` | The pixel scene and animations |
-
-The browser gets one prompt at a time. The server owns the clock.
-
-## The judge
-
-There are no answer lists. A prompt is a topic ("a Git command") plus an optional twist (a starting letter or a spelling rule). A judge decides whether each answer is real and rates how rare it is (tier 1 to 5, or a joke flag). The rating sets the starting score, which snaps to 10, 15, 30, 60, 85 or 100. Verdicts are cached, so a given answer always gets the same rating.
-
-Starting letters and spelling rules are checked in code before the judge is asked. A rejected answer says "Not accepted." A misspelling gets "Did you mean X?" and the box is filled with the corrected name. Package prompts are checked against npm or PyPI instead.
-
-Run `npm run judge-check` to ask the live judge 36 accept and reject cases and see where it disagrees. It uses your `.env` key and takes about a minute.
-
-The judge asks a free-tier language model first, then Gemini, then Wikipedia (which can only vouch for an answer).
-Set these in a git-ignored `.env` file; `npm start` reads it. Any OpenAI-compatible endpoint works for `JUDGE_*`.
+Without API keys, the game checks open answers against Wikipedia only. That rejects some correct answers and cannot rate rarity. For the full game, get a key for any OpenAI-compatible provider, a Gemini key, or both, and put them in a `.env` file. Git ignores that file.
 
 ```bash
 JUDGE_BASE_URL=https://api.groq.com/openai/v1
 JUDGE_MODEL=openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b
 JUDGE_API_KEY=<key>
 GEMINI_API_KEY=<key>
+VET=0
 ```
 
-`GEMINI_MODEL` overrides the Gemini models (default `gemini-3.5-flash-lite,gemini-3.1-flash-lite`). Either provider works alone.
+`VET=0` stops the background depth check, which would otherwise use some of your free quota.
 
-`JUDGE_MODEL` takes a comma-separated list. Free tiers limit each model separately (Groq's free tier
-allowed 100 requests a day and 8,000 tokens a minute per model when this was written), so a rate-limited
-model hands over to the next one. The calibration examples in the judge's instructions keep different models on
-one yardstick. Wikipedia page views are not used for rarity. They ranked 11 of 20 answers with a known tier wrongly, and 10
-of those as rarer than they are: Firebase gets fewer views than Caves of Qud, because people rarely look up tools they use.
+## How it works
 
-Each round allows 14 outside calls and the server 60 a minute
-(`PER_SESSION` and `PER_MINUTE` in `lib/judge.js`). If every model is busy the player sees "Couldn't check
-that one right now". The server makes at most 300 outside calls a day (`JUDGE_DAILY_CAP`). After that, answers the cache has
-not seen get "Today's checks are used up. Come back tomorrow."
+One Node process serves the page, runs the rules and stores everything in one SQLite file. The browser draws the game and never receives upcoming prompts, answer lists or API keys.
 
-### Tiers set by hand
+```mermaid
+flowchart LR
+    Browser["Browser<br/>public/"] -->|"4 POST routes"| Server["HTTP server<br/>server.js"]
+    Server --> Game["Rules, clock, scoring<br/>lib/game.js"]
+    Game --> Judge["Judge<br/>lib/judge.js"]
+    Game --> Packages["Package lookup<br/>lib/packages.js"]
+    Vetter["Vetter, once a minute<br/>lib/depth.js"] --> Models
+    Judge --> Models["Groq, then Gemini<br/>lib/llm.js"]
+    Judge --> Wiki["Wikipedia"]
+    Packages --> Registries["npm and PyPI"]
+    Game --> DB[("SQLite")]
+    Judge --> DB
+    Packages --> DB
+    Vetter --> DB
+```
 
-The models rate new products badly. `data/listed-answers.json` sets the tier of an answer by hand, and that tier wins over the
-judge, its cache and the answer key. When a playtest turns up another miss, add a line with the name, the tier and the topics it
-belongs to (the first column of `TOPICS` in `lib/prompts.js`). Topics matter because Cursor is a code editor but not a Git command.
-A listed answer is accepted without a model call. A prompt with a qualifier, such as "made by JetBrains", still asks the judge
-whether the answer fits. Restart the server after a change.
+There are two kinds of prompt. **Open** prompts go to the judge, which is a language model. **Package** prompts are looked up in npm or PyPI. The four routes are `/api/start`, `/api/next`, `/api/answer` and `/api/skip`.
 
-### Limits per visitor
+### Checking one answer
 
-Each address may start 10 rounds a minute and send 20 answers a minute and 300 a day. Other requests are capped at 120 a minute.
-Over a limit, the player sees "Slow down a little and try again." Behind a proxy, set `TRUST_PROXY=1` so the address comes from
-`X-Forwarded-For`. Without it that header is ignored, since anyone can send it. On Fly.io, `X-Forwarded-For` can carry
-addresses a visitor made up, so set `TRUST_PROXY=fly`. The address then comes from `Fly-Client-IP`, which Fly's proxy sets.
+This is the path of an answer to an open prompt. A model is asked only when no saved result settles the answer. Letter and spelling rules are checked in code first, because models are unreliable at them.
 
-### Prompt depth
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Server
+    participant L as Listed tiers
+    participant C as Cache
+    participant M as Groq, then Gemini
+    participant W as Wikipedia
+    participant K as Answer key
+    B->>S: POST /api/answer
+    S->>S: check clock, letter and spelling rules
+    S->>L: tier set by hand?
+    alt listed, and the topic alone settles it
+        L-->>S: valid, with tier
+    else
+        S->>C: judged before?
+        opt not cached
+            S->>M: real? how rare?
+            opt every model failed
+                S->>W: matching article?
+            end
+            S->>C: save the verdict
+        end
+        S->>K: tier rated before play?
+    end
+    S->>S: add player counts, snap to a level
+    S-->>B: accepted with points, or not accepted
+```
 
-With both providers set, the server scores one prompt a minute, upcoming days first, and stops once 40 calls are spent that day (or half the daily budget, if that is less). Each
-provider lists up to 30 answers with a tier. Models pad their lists, so only names both lists contain count. They are banded into easy
-(tier 1 and 2), mid (3) and rare (4 and 5). A prompt needs 7 such names, 2 easy and 2 mid or rare, or new days avoid it. Days never run
-short. If avoiding leaves fewer than seven topics, the avoided prompts come back. Set `VET=0` to turn scoring off.
+- **Listed tiers** are a short file, [`data/listed-answers.json`](data/listed-answers.json), for products too new for the models to rate well.
+- **The cache** keeps each saved verdict for good, so the same answer to the same prompt is always judged the same way.
+- **Models** are tried in the order configured, with 3 seconds for each. A model that is rate-limited, slow or returns something unusable hands over to the next.
+- **Wikipedia** can only accept an answer when models are configured. If it finds no match, the player sees "Couldn't check that one right now" and can try again. That is not saved.
+- **The answer key** holds answers that two models rated before anyone played the prompt. See [the depth check](#prompts-and-the-depth-check).
 
-Prompt ids in `data/banned-prompts.json` are also avoided. `prompt_stats` in the database counts accepted, rejected and skipped
-answers per prompt, to find others worth banning.
+### What is stored
+
+Tables are linked by prompt id and date. The database declares no foreign keys, because prompts themselves are built in code and copied into `days` as JSON.
+
+```mermaid
+erDiagram
+    days ||--o{ plays : "date"
+    days }o--o{ answers : "prompt ids"
+    days }o--o{ prompt_stats : "prompt ids"
+    days }o--o{ depth : "prompt ids"
+    depth ||--o{ answer_key : "prompt_id"
+    days {
+        text date PK
+        text prompts "seven prompts, JSON"
+    }
+    plays {
+        text date PK
+        text player PK "random browser id"
+    }
+    answers {
+        text prompt_id PK
+        text answer PK
+        int count
+    }
+    prompt_stats {
+        text prompt_id PK
+        int accepted
+        int rejected
+        int skipped
+    }
+    depth {
+        text prompt_id PK
+        int agreed
+        int easy
+        int mid
+        int rare
+        text models
+        int tries
+        int at
+        int keyed
+    }
+    answer_key {
+        text prompt_id PK
+        text key PK
+        text name
+        int tier
+        int models "1 or 2"
+    }
+    sessions {
+        text id PK
+        text data "round state, JSON"
+        int created
+    }
+    cache {
+        text key PK
+        text value
+        int fetched_at
+    }
+```
+
+`sessions` keeps a round for an hour, so a server restart does not end it. `cache` holds judge verdicts, package records and the daily count of judge calls.
+
+## Scoring
+
+An accepted answer always scores one of six values:
+
+| Points | Name | Tier from the models |
+| --- | --- | --- |
+| 10 | Boilerplate | 1: almost everyone names it first |
+| 15 | Too clever | Predictable joke answers, flagged by the judge |
+| 30 | Stack Overflow | 2: very well known |
+| 60 | Side project | 3: known to most people interested in the topic |
+| 85 | Legacy code | 4: known mainly to enthusiasts |
+| 100 | 1 in a stackillion | 5: known mostly to specialists |
+
+This diagram shows where the points come from. Ratings made before play win over the judge's rating at the moment of the answer.
+
+```mermaid
+flowchart TD
+    A["Accepted answer"] --> P{"Package prompt?"}
+    P -->|yes| D["Points from weekly downloads"]
+    P -->|no| H{"Tier set by hand?"}
+    H -->|yes| T["Use that tier"]
+    H -->|no| J{"Joke answer?"}
+    J -->|yes| F["Start at 15"]
+    J -->|no| K{"On the answer key?"}
+    K -->|"from both models"| T
+    K -->|"from one model"| V["Average the key and the judge"]
+    K -->|no| O["Judge's tier; at least 3<br/>if the key is full"]
+    D --> B["Blend with player counts,<br/>snap to a level"]
+    T --> B
+    F --> B
+    V --> B
+    O --> B
+```
+
+- **Full key:** at least 12 answers that both models named. If neither model listed your answer, it is probably not common, so it gets tier 3 or higher.
+- **No rating:** an answer accepted by Wikipedia has no tier. If it is not on the key, it starts at 60 points.
+- **Packages:** 100 weekly downloads or fewer start at 100 points, and 100 million or more start at 10. A package with fewer than 50 weekly downloads is not accepted.
+- **Player counts:** the starting score has the weight of 25 players' answers. As more people play a prompt, the popularity of each answer matters more. Different spellings of one answer share a count, so "git rebase" and "rebase" are the same. Only a browser's first round of the day is counted.
+
+The round total sets your rank: Boilerplate from 0, Stack Overflow from 151, Side project from 251, Legacy code from 351 and 1 in a stackillion from 450.
+
+## Prompts and the depth check
+
+A prompt is a topic plus an optional twist. "Name a tech acronym" is a topic. "That starts with A" is a twist. [`lib/prompts.js`](lib/prompts.js) combines 27 open topics with their twists, and adds npm and PyPI prompts, for 643 prompts in total.
+
+Each day has seven prompts from seven different topics, always including one package prompt. No prompt repeats within 30 days. Days are generated two weeks ahead and saved.
+
+Some combinations have too few good answers. "Hardware starting with M" was one. The vetter finds them by asking two model providers to list up to 30 answers each, with tiers. A single model pads its list, so only names that both give count towards depth.
+
+```mermaid
+flowchart TD
+    Timer["Every minute"] --> Budget{"Under 40 calls today?"}
+    Budget -->|no| Timer
+    Budget -->|yes| Next["Pick an unscored prompt,<br/>upcoming days first"]
+    Next --> Ask["Ask both providers for answers"]
+    Ask --> Both{"Both replied?"}
+    Both -->|no| Pause["Pause for 15 minutes"]
+    Both -->|yes| Save["Save the score and the answer key"]
+    Save --> Deep{"Deep enough?"}
+    Deep -->|yes| Use["Used in new days"]
+    Deep -->|no| Avoid["Avoided; scored once more<br/>after a day"]
+```
+
+A prompt is deep enough with 7 shared names, including 2 easy ones (tier 1 or 2) and 2 harder ones (tier 3 to 5). The better of its two scores is kept. The vetter's lists also become the answer key used in scoring.
+
+The vetter needs both providers. It stops at 40 calls a day, or at half of `JUDGE_DAILY_CAP` if that is lower. Players' calls count towards that number, so a busy day scores fewer prompts. Prompt ids in [`data/banned-prompts.json`](data/banned-prompts.json) are avoided as well. If avoiding prompts would leave fewer than seven topics for a day, the avoided ones are allowed back.
+
+## Configuration
+
+`npm start` reads these from the environment or from `.env`. All of them are optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3000` | Port the server listens on |
+| `DB_PATH` | `stackillion.db` | Path of the SQLite file |
+| `JUDGE_BASE_URL` | none | Base URL of an OpenAI-compatible API. Used only when the next two are also set |
+| `JUDGE_MODEL` | none | Model names, separated by commas, in the order to try them |
+| `JUDGE_API_KEY` | none | Key for that API |
+| `GEMINI_API_KEY` | none | Turns on Gemini as the second provider. It also works alone |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models, in the order to try them |
+| `JUDGE_DAILY_CAP` | `300` | Judge and vetting calls allowed per UTC day |
+| `VET` | on | `0` turns the vetter off. It runs only when both providers are set |
+| `TRUST_PROXY` | off | Where the visitor's address comes from. `1` uses `X-Forwarded-For`, `fly` uses `Fly-Client-IP`, and anything else uses the connection |
+| `E2E_PORT` | `3187` | Port for the browser tests |
+
+Fixed limits: each address may start 10 rounds a minute, and send 20 answers a minute and 300 a day. A round may use 14 judge calls, and the whole server 60 a minute. Cached answers and package lookups do not count as judge calls. A judge call counts once, even if several models are tried.
+
+## Project structure
+
+| Path | Contents |
+| --- | --- |
+| `server.js` | HTTP server, request limits, start-up and the vetter's timer |
+| `lib/game.js` | Rounds, the clock, saved days, player counts and answer checking |
+| `lib/judge.js` | Decides whether an answer is real and how rare it is |
+| `lib/llm.js` | Calls the model providers in order |
+| `lib/listed.js` | Looks up the tiers set by hand |
+| `lib/match.js` | Scoring maths and name matching |
+| `lib/packages.js` | npm and PyPI lookups |
+| `lib/prompts.js` | Topics, twists and the daily pick |
+| `lib/depth.js` | The vetter and the depth rule |
+| `lib/limits.js` | Request limits and the daily call budget |
+| `lib/restore.js` | Swaps in an uploaded database at start-up |
+| `public/` | The page, canvas animation, sound and result screen |
+| `data/` | Tiers set by hand and banned prompts |
+| `test/`, `e2e/` | Unit tests and browser tests |
+| `docs/` | [Design decisions](docs/decisions.md) and images |
+
+## Testing
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Unit tests. No network or keys needed |
+| `npm run check` | Generates 365 days and fails if a prompt repeats within 30 days or a topic appears twice in a day |
+| `npm run test:e2e` | Plays full rounds in Chrome at desktop size, at phone size and with reduced motion, using a stub judge. Run `npm ci` first |
+| `npm run verify` | All three of the above |
+| `npm run judge-check` | Sends about 50 known answers to the real judge and lists disagreements. Uses your API quota |
+
+The browser tests use the Chrome installed on your machine. They save screenshots and a report in `.verify/`, which Git ignores.
+
+## Deployment
+
+The live game runs on [Fly.io](https://fly.io) as one always-on machine with 256 MB of memory, in the `iad` region. The database is on a 1 GB volume mounted at `/data`. By Fly's prices in December 2026, that costs about $2.34 a month.
+
+[`fly.toml`](fly.toml) and the [`Dockerfile`](Dockerfile) hold the setup. The provider settings (`JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY` and, if used, `GEMINI_MODEL`) are stored as Fly secrets.
 
 ```bash
-npm run preview-days            # the next 14 days with each prompt's score
-npm run preview-days -- --vet 5 # score 5 more prompts first
-npm run preview-days -- --reroll # replace every day after today, using the latest scores
+fly deploy --ha=false
 ```
 
-Ratings are a model's estimate: the cache keeps them consistent, not correct, and
-different models can rate the same answer a level apart.
+`--ha=false` keeps it to one machine, which the single SQLite file needs. Do not run `fly launch`: it can rewrite `fly.toml` so that the machine stops when idle.
 
-## Deploy
+### Restoring a database
 
-The live game runs on Fly.io. It uses one always-on `shared-cpu-1x` Machine with 256 MB of memory, in the `iad` region,
-and keeps the database on a 1 GB volume. `DB_PATH` in `fly.toml` puts it at `/data/stackillion.db`. The Machine and the
-volume cost about $2.34 a month, inside the Free plan's $5.
-
-Deploy with `fly deploy`. Never use `fly launch`. It rewrites `fly.toml` and sets `auto_stop_machines = "stop"`.
-
-The judge settings are Fly secrets: `JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY`, and `GEMINI_MODEL`
-if you set it. `fly secrets import` reads them as `NAME=VALUE` lines from standard input.
+Upload the file next to the live one, then restart:
 
 ```bash
-fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db" # row counts of the live database
-fly ssh sftp put <file> /data/stackillion.db.restore                       # upload a database to restore
-fly machine restart                                                        # the server restores it at start
+fly ssh sftp put <file> /data/stackillion.db.restore
+fly machine restart
 ```
 
-At start the server checks the upload with SQLite's `quick_check`. If it passes, the server renames the old file to
-`stackillion.db.before-restore` and the upload to `stackillion.db`. If it fails, the server renames it to
-`stackillion.db.restore-rejected` and keeps the current database. `fly ssh sftp put` never overwrites a file, so delete an
-upload that stopped partway before you try again: `fly ssh console -C "rm /data/stackillion.db.restore"`.
+At start-up the server runs SQLite's `quick_check` on the upload. If it passes, it replaces the database and the old file is kept as `stackillion.db.before-restore`. If it fails, it is renamed `stackillion.db.restore-rejected` and nothing else changes. `sftp put` does not overwrite a file, so delete a partial upload before trying again.
 
-Fly takes a snapshot of the volume every day and keeps it for 5 days. There is no off-host copy yet.
+## Running it day to day
 
-## Known limits
+| Task | Command |
+| --- | --- |
+| Deploy the checked-out code | `fly deploy --ha=false` |
+| Read the logs | `fly logs` |
+| See the next 14 days and their depth scores | `fly ssh console -C "node /app/scripts/preview-days.mjs"` |
+| Replace every day after today | `fly ssh console -C "node /app/scripts/preview-days.mjs --reroll"` |
+| Count the rows in each table | `fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db"` |
 
-- The judge's rarity rating is a model's estimate until players answer.
-- Download counts include installs as a dependency, so some obscure packages look popular. Player counts correct this over time.
-- Task prompts ("a package for testing") match words in the package description,
-  so some wrong answers can pass and some right ones can fail.
-- Only a browser's first round of the day adds to player counts. Clearing site data or another browser starts a new player, so one person can still skew the counts.
-- Rounds survive a server restart for an hour. The request limits live in memory and reset on restart.
-- The judge accepts other ways of writing a name (`cherry_pick`) and suggests a correction for a misspelling. Each new guess costs one judge call. The limits per visitor and the daily cap bound what probing can cost.
-- Spellings of one answer share a count (`answerKey` in `lib/match.js`: `git rebase` and `rebase`, `Dijkstra's algorithm` and `Dijkstra`). For two unrelated names for one thing, such as an abbreviation and its full name, the judge sees the ten most common answers so far and is asked to reuse one. A model can still miss it, and the two then count separately.
-- Narrow topics (hardware, Git, Linux commands, file extensions) get fewer twists, set by hand per topic in `TOPICS` in `lib/prompts.js`. The depth score is two models agreeing, not a count of real answers. It is strict. The first five prompts scored all fell short of 12 agreed names, and the best had 9.
-- A day changes at midnight UTC.
-- A host behind a proxy needs `NODE_USE_ENV_PROXY=1` for package lookups.
+Reroll after the vetter has scored more prompts, or after changing topics or bans. Today's prompts never change. For a local database, use `npm run preview-days` and `npm run preview-days -- --reroll`.
+
+## Limitations
+
+- **Free model quotas.** The judge runs on free tiers. When the main model's quota runs out, a smaller model takes over, and its verdicts can be worse. After 300 judge calls in a day, open prompts accept only answers the game has already judged or has listed, until midnight UTC.
+- **Ratings are estimates.** Two models can rate the same answer differently. The cache makes a rating consistent, not correct. A real answer can also be rejected.
+- **Some answer keys are thin or missing.** Many prompts have not been vetted yet, and some have few shared answers. The judge's rating then stands alone.
+- **Prompts are picked two weeks ahead.** A prompt that later fails the depth check stays in its day until someone runs a reroll by hand.
+- **Package scores follow downloads.** Downloads include installs as a dependency, so an obscure package can look popular. Prompts such as "a package for testing" match words in the package's description, which can be wrong both ways.
+- **One server, one disk, one region.** There is no failover. Fly takes daily snapshots of the volume, but there is no copy outside Fly. Request limits are kept in memory and reset on a restart.
+- **No accounts.** Your history and player id are in the browser's `localStorage`. Clearing it, or using another browser, makes you a new player, so one person can skew the player counts.
+- **Few players so far.** Their answers barely move the scores yet.
+- **English only.**
+
+## Results
+
+Measured during development:
+
+- **Rarity from Wikipedia page views did not work.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them as too rare. They were removed.
+- **The depth rule was set from data.** After labelling 36 scored prompts as broad or narrow, the rule was changed so that 22 of 37 vetted prompts pass, up from 9. Every prompt labelled narrow still fails.
+- **The vetter stopped wasting quota.** With one provider out of quota, it had spent 82 calls to get 2 scores. It now counts only calls that were answered and pauses after a miss.
+- **New products are rated sensibly.** Both models rated Grok as rare. A four-line list fixed that: it went from 85 points to 30, with no model call.
+
+The reasons behind the main choices are in [docs/decisions.md](docs/decisions.md).
+
+## Contributing
+
+Bug reports, wrong verdicts and new topics are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)
