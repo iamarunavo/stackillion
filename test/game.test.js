@@ -463,6 +463,25 @@ test('a restart resumes a round with the same prompt and deadline', async () => 
   assert.equal(after.remaining, SECONDS - 5);
 });
 
+test('an answer reports how many players gave it before, even when the share rounds to 0', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zed', tier: 3 }) });
+  const add = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  add.run(prompt.id, 'Popular', 300);
+  add.run(prompt.id, 'zed', 1);
+  const r = await game.answer(id, 'zed');
+  assert.equal(r.share, 0);
+  assert.equal(r.same, 1);
+});
+
+test('a long pause between prompts costs no time: the clock starts at next', () => {
+  const { game, tick } = setup();
+  const { id } = game.start();
+  game.next(id);
+  game.skip(id);
+  tick(50 * 60_000);
+  assert.equal(game.next(id).remaining, SECONDS);
+});
+
 test('a session older than an hour is gone, after a restart too', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
   let time = Date.parse('2027-03-01T12:00:00Z');

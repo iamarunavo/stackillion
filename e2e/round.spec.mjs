@@ -13,8 +13,38 @@ const answerFor = text => {
   return prompt?.kind === 'open' ? solve(prompt) : null;
 };
 const metres = async page => Number((await page.locator('#height').textContent()).replace(/\D/g, ''));
+/** Waits for the height to finish counting up to the score. */
+const heightSettled = page => expect.poll(async () => await metres(page) - 10 * parseInt(await page.locator('#score').textContent())).toBe(0);
 const painted = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 const shot = (page, testInfo, name) => page.screenshot({ path: `${SHOTS}/${name}-${testInfo.project.name}.png` });
+
+/**
+ * Records in the page whether #height changed while the newest block was still falling, so a slow run can't miss it.
+ * A block's tag first shows when it lands; the climb can hide it again a frame later.
+ */
+const watchHeight = page => page.evaluate(() => {
+  const height = document.getElementById('height'), tags = document.getElementById('tags');
+  const blocks = tags.childElementCount, start = height.textContent;
+  let landed = false;
+  window.heightMovedEarly = false;
+  window.heightWatch?.disconnect();
+  window.heightWatch = new MutationObserver(() => {
+    landed ||= tags.childElementCount > blocks && !tags.lastElementChild.hidden;
+    if (height.textContent !== start && !landed) window.heightMovedEarly = true;
+  });
+  window.heightWatch.observe(height, { childList: true, characterData: true, subtree: true });
+  window.heightWatch.observe(tags, { attributes: true, attributeFilter: ['hidden'], subtree: true });
+});
+
+/** Starts a round and returns the parts a pause test needs, with a count of the prompts asked for. */
+async function startRound(page) {
+  const asked = { count: 0 };
+  page.on('request', r => { if (r.url().endsWith('/api/next')) asked.count++; });
+  await page.goto('/');
+  await page.locator('#start').click();
+  await expect(page.locator('#skip')).toBeEnabled();
+  return { asked, prompt: page.locator('#q'), climb: page.locator('#climb'), input: page.locator('#a') };
+}
 
 test('the title screen offers the game', async ({ page }, testInfo) => {
   await page.goto('/');
@@ -29,7 +59,7 @@ test('a full round: the stack grows after each landing and the result panel is c
   await page.goto('/');
   await page.locator('#start').click();
 
-  const prompt = page.locator('#q');
+  const prompt = page.locator('#q'), climb = page.locator('#climb');
   await expect(prompt).not.toBeEmpty();
   expect(await prompt.evaluate(el => getComputedStyle(el).fontFamily), 'the prompt must not use the pixel font').not.toMatch(/silkscreen/i);
 
@@ -40,19 +70,27 @@ test('a full round: the stack grows after each landing and the result panel is c
     if (!answer || i === 1) {
       await page.locator('#skip').click();
     } else {
+      await heightSettled(page); // an early Climb leaves the last count running
       const before = await metres(page);
       await page.locator('#a').fill(answer);
+      await watchHeight(page);
       await page.locator('#a').press('Enter');
-      if (!reduced) expect(await metres(page), 'height must not change before the block lands').toBe(before); // with reduced motion the block lands at once
       await expect.poll(() => metres(page), { message: `height after "${answer}"`, timeout: 8000 }).toBeGreaterThan(before);
+      expect(await page.evaluate(() => window.heightMovedEarly), 'height must not change before the block lands').toBe(false);
       sawPop ||= (await page.locator('.pop').count()) > 0;
       answered++;
       if (answered === 1) {
         await shot(page, testInfo, 'climb');
         await page.waitForTimeout(800);
         await shot(page, testInfo, 'mid-round');
+        await page.waitForTimeout(1000); // the climb is over, so the stack is back above the dock
+        await shot(page, testInfo, 'pause');
       }
     }
+    await expect(climb).toHaveText(i < 6 ? '▲ Climb' : '▲ See your stack');
+    await expect(page.locator('#end')).toBeHidden();
+    if (i === 6) await heightSettled(page);
+    await climb.click();
     if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
   }
   expect(answered, 'today has no judged prompt to answer').toBeGreaterThan(0);
@@ -81,6 +119,99 @@ test('a full round: the stack grows after each landing and the result panel is c
 
   await page.locator('#again').click();
   await expect(page.locator('#height')).toHaveText('0 m');
+});
+
+test('the round waits after a prompt, with no clock, until Climb is clicked', async ({ page }) => {
+  const { asked, prompt, climb, input } = await startRound(page);
+  const text = await prompt.textContent();
+  const dockBefore = await page.locator('#dock').boundingBox();
+  await page.waitForTimeout(1200); // use up some of this prompt's clock
+  await page.locator('#skip').click();
+  await expect(climb).toBeFocused();
+  await expect(input).toBeHidden();
+  await expect(page.locator('#time')).toBeEmpty();
+  expect(await page.locator('#dock').boundingBox(), 'the dock must not move or resize').toEqual(dockBefore);
+  expect((await climb.boundingBox()).height).toBeGreaterThanOrEqual(44);
+
+  await page.waitForTimeout(3500); // the old automatic move came after 2.2 s
+  await expect(prompt).toHaveText(text);
+  await expect(page.locator('#msg')).toHaveText('Skipped.');
+  await expect(climb).toBeVisible();
+  expect(asked.count, 'the next prompt was asked for during the pause').toBe(1);
+
+  const reply = page.waitForResponse('**/api/next');
+  await climb.click();
+  expect((await (await reply).json()).remaining).toBeGreaterThan(24.9);
+  await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
+  await expect(page.locator('#time')).toHaveText(/^2[45]s$/);
+  await expect(climb).toBeHidden();
+  await expect(input).toBeFocused();
+  expect(await page.locator('#dock').boundingBox()).toEqual(dockBefore);
+});
+
+test('Enter climbs, but the Enter that dropped the block does not, even held down', async ({ page }) => {
+  const { asked, prompt, climb, input } = await startRound(page);
+  for (let i = 0; !answerFor((await prompt.textContent()).trim()); i++) {
+    await page.locator('#skip').click();
+    await climb.click();
+    await expect(page.locator('#num')).toHaveText(`Prompt ${i + 2} of 7`);
+  }
+  const before = asked.count;
+  await input.fill(answerFor((await prompt.textContent()).trim()));
+  await page.keyboard.down('Enter');
+  await expect(climb).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.down('Enter'); // a second down without an up is a key repeat
+  await page.keyboard.up('Enter');
+  await page.waitForTimeout(300);
+  await expect(climb).toBeVisible();
+  expect(asked.count).toBe(before);
+
+  await page.keyboard.press('Enter');
+  await expect(input).toBeFocused();
+  await expect.poll(() => asked.count).toBe(before + 1);
+});
+
+test('a double click on Skip or Climb counts once', async ({ page }) => {
+  const { asked, climb } = await startRound(page);
+  const middle = async target => { const b = await target.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const [x, y] = await middle(page.locator('#skip'));
+  await page.mouse.dblclick(x, y, { delay: 60 });
+  await expect(climb).toBeVisible();
+  await page.waitForTimeout(700); // past the system double-click time
+  await expect(climb).toBeVisible();
+  expect(asked.count).toBe(1);
+
+  await page.mouse.dblclick(x, y, { delay: 60 }); // the right end of Climb covers Skip
+  await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
+  await page.waitForTimeout(700);
+  await expect(page.locator('#skip')).toBeVisible();
+  expect(asked.count).toBe(2);
+});
+
+test('running out of time while typing pauses without climbing', async ({ page }) => {
+  await page.route('**/api/next', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), remaining: 1 } });
+  });
+  const { asked, climb, input } = await startRound(page);
+  await input.pressSequentially('visual studio code ', { delay: 90 });
+  await expect(climb).toBeFocused();
+  await expect(page.locator('#msg')).toHaveText('Out of time.');
+  expect(asked.count).toBe(1);
+});
+
+test('a session that expired during the pause shows the error and does not hang', async ({ page }) => {
+  const { climb } = await startRound(page);
+  await page.locator('#skip').click();
+  await expect(climb).toBeFocused();
+  await page.route('**/api/next', route => route.fulfill({ status: 409, json: { error: 'unknown session' } }));
+  await climb.click();
+  await expect(page.locator('#msg')).toHaveText('Lost the game server (unknown session). Reload to start again.');
+  await expect(climb).toBeVisible();
+
+  await page.unroute('**/api/next');
+  await climb.click(); // a passing fault can be retried
+  await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
 });
 
 test('bright parts of the scene are drawn into the glow layer', async ({ page }) => {
@@ -118,6 +249,7 @@ test('the sound button mutes the game, keeps typing in the answer box, and is re
 
   const before = await sounds(), text = await prompt.textContent();
   await page.locator('#skip').click();
+  await page.locator('#climb').click();
   await expect(prompt).not.toHaveText(text, { timeout: 8000 });
   expect(await sounds(), 'a muted miss and prompt made sound').toBe(before);
 
@@ -160,6 +292,7 @@ test('on a narrow screen the side link stays clear of the controls and hides dur
     await expect(link, `prompt ${i + 1}`).toBeHidden();
     const text = await prompt.textContent();
     await page.locator('#skip').click();
+    await page.locator('#climb').click();
     if (i < 6) await expect(prompt).not.toHaveText(text, { timeout: 8000 });
   }
 

@@ -1,5 +1,5 @@
 import { drawDuck, isDecember } from './duck.js';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity } from './stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
@@ -16,7 +16,7 @@ const METRES_PER_POINT = 10; // Krillion's depth column is also 10 m a point
 const metresText = n => `${Math.round(n).toLocaleString('en')} m`;
 let metres = 0, shownMetres = 0, lastMetres = -1;
 let W, H, S, blocks = [], bits = [], cam = 0, shake = 0, pan = null, rise = null, lift = 0, liftSpeed = 0;
-let id, date, score = 0, left = 0, deadline = 0, ticking = null, busy = false, total = 7, run = 0;
+let id, date, score = 0, left = null, deadline = 0, ticking = null, busy = false, total = 7, run = 0;
 let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, view = null;
 const HAT = isDecember() ? 'santa' : 'none'; // Ducky wears a Santa hat in December
 const RANK_TIER = [1, 3, 4, 5, 6]; // each rank takes the colour of the block tier with the same name
@@ -83,6 +83,7 @@ function fall(b) {
   b.drop = 0;
   if (!b.hit) {
     b.hit = true;
+    b.landed();
     pulse = performance.now();
     b.v = -2;
     shake = b.pts >= 70 ? 14 : 7;
@@ -305,7 +306,7 @@ async function api(path, body) {
 }
 
 function hud() {
-  $('time').textContent = left + 's';
+  $('time').textContent = left == null ? '' : left + 's';
   $('score').textContent = score + ' pts';
   lastMetres = Math.round(shownMetres);
   $('height').textContent = metresText(shownMetres);
@@ -314,6 +315,13 @@ function hud() {
 function lock(on) {
   busy = on;
   $('drop').disabled = $('skip').disabled = on;
+}
+
+/** Swaps the input row for the Climb button, or back. */
+function showClimb(on) {
+  $('f').hidden = on;
+  $('climb').hidden = !on;
+  $(on ? 'climb' : 'a').focus();
 }
 
 function stopClock() { clearInterval(ticking); ticking = null; }
@@ -334,38 +342,70 @@ async function ask() {
   const tick = () => {
     left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     hud();
-    if (left === 0 && !busy) giveUp('Out of time.');
+    if (left === 0 && !busy) giveUp(OUT_OF_TIME);
   };
   tick();
   ticking = setInterval(tick, 250);
 }
 
+/** Adds a block above the tower. Resolves when it lands. */
 function addBlock(name, pts) {
   const tag = document.createElement('div');
   tag.className = 'tag';
   tag.hidden = true;
   $('tags').append(tag);
-  blocks.push({
+  return new Promise(landed => blocks.push({
     name, pts, tag, shown: 0, c: pts ? COLORS[blocks.length % COLORS.length] : '#666a85',
     h: pts ? 10 + Math.round(pts * .34) : 4, y: 0,
-    drop: still ? 0 : 90, v: 0, hit: false, settled: false,
-  });
+    drop: still ? 0 : 90, v: 0, hit: false, settled: false, landed,
+  }));
 }
 
+const TYPING_MS = 700;
+let typedAt = -1e9;
+$('a').oninput = () => { typedAt = performance.now(); };
+/** A player cut off by the clock is often still typing, and a stray space would press Climb. */
+async function typingStops() {
+  while (performance.now() - typedAt < TYPING_MS) await wait(50);
+}
+
+const OUT_OF_TIME = 'Out of time.'; // the server's wording for a late answer too
 const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format(n);
 
+/** Shows a prompt's result, then waits for the player to climb. */
 async function after(result, message, name, points) {
   const mine = run;
   stopClock();
+  left = null;
   score += points;
-  addBlock(name, points);
+  const timedOut = message === OUT_OF_TIME, landing = addBlock(name, points);
   mood = { state: points >= 72 ? 'cheer' : points ? 'idle' : 'sad', until: performance.now() + 2200 };
   $('msg').textContent = message;
   hud();
-  await wait(2200); // the next clock starts only after the landing and the reveal
+  await landing;
+  if (timedOut) await typingStops();
   if (mine !== run) return;
-  try { result.done ? finish() : await ask(); } catch (error) { fail(error); }
+  $('climb').textContent = result.done ? '▲ See your stack' : '▲ Climb';
+  $('climb').onclick = e => {
+    if (e.detail > 1) return; // the second half of a double click that began on Skip or Drop
+    result.done ? finish() : climb();
+  };
+  showClimb(true);
 }
+
+async function climb() {
+  $('a').value = '';
+  showClimb(false); // before the request: iOS opens the keyboard only for a focus made inside the tap
+  try {
+    await ask();
+  } catch (error) {
+    fail(error);
+    showClimb(true);
+  }
+}
+$('climb').onkeydown = e => {
+  if (e.repeat) e.preventDefault(); // Enter still held from submitting the answer
+};
 
 async function giveUp(message) {
   if (busy) return;
@@ -405,7 +445,7 @@ $('f').onsubmit = async e => {
       $('a').select();
       return;
     }
-    const facts = [r.share == null ? 'First answer on record.' : `${r.share}% of players said it.`];
+    const facts = [crowdLine(r)];
     if (r.downloads != null) facts.push(`${compact(r.downloads)} downloads a week.`);
     if (r.rarer) facts.push(`Rarer: ${r.rarer}.`);
     await after(r, facts.join(' '), r.name, r.points);
@@ -415,8 +455,7 @@ $('f').onsubmit = async e => {
     reject(error.message);
   }
 };
-$('skip').onclick = () => giveUp('Skipped.');
-
+$('skip').onclick = e => { if (e.detail < 2) giveUp('Skipped.'); }; // a double click on Climb ends on Skip
 
 function finish() {
   stopClock();
@@ -565,10 +604,11 @@ async function begin() {
   run++;
   stopClock();
   for (const b of blocks) b.tag.remove();
-  blocks = []; bits = []; score = 0; pan = null; cam = 0; rise = null; lift = 0; metres = shownMetres = 0; view = null;
+  blocks = []; bits = []; score = 0; left = null; pan = null; cam = 0; rise = null; lift = 0; metres = shownMetres = 0; view = null;
   mood = { state: 'idle', until: 0 };
   $('title').hidden = $('start').hidden = $('end').hidden = true;
   $('card').hidden = $('dock').hidden = false;
+  showClimb(false);
   $('copied').textContent = '';
   lock(true);
   try {
@@ -581,7 +621,9 @@ $('again').onclick = begin;
 $('sound').setAttribute('aria-pressed', sound.on);
 $('sound').onclick = () => {
   $('sound').setAttribute('aria-pressed', sound.toggle());
-  if (!$('dock').hidden && !busy) $('a').focus();
+  if ($('dock').hidden) return;
+  if (!$('climb').hidden) $('climb').focus();
+  else if (!busy) $('a').focus();
 };
 
 const shareText = () => `Stackillion #${stackNumber} · ${date}\n${blocks.map(b => SQUARES[rarity(b.pts)]).join('')}\n${score} pts · ${metresText(score * METRES_PER_POINT)} · ${rankFor(score).name}`;

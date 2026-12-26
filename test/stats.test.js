@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity } from '../public/stats.js';
+import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from '../public/stats.js';
 import { createGame, openDb } from '../lib/game.js';
 import { createApp } from '../server.js';
 
@@ -89,4 +89,26 @@ test('the browser helper files are served', async () => {
 
 test('rarity puts each snapped score in its block tier, from a miss to 1 in a stackillion', () => {
   assert.deepEqual([0, 10, 15, 30, 60, 85, 100].map(rarity), [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test('the crowd line only says nobody else gave an answer when that is true', () => {
+  assert.equal(crowdLine({ share: null, same: 0 }), 'First answer on record.');
+  assert.equal(crowdLine({ share: 0, same: 0 }), 'Nobody else has said this yet.');
+  assert.equal(crowdLine({ share: 0, same: 1 }), 'Less than 1% of players said it.', '1 of 300 rounds to 0%');
+  assert.equal(crowdLine({ share: 12, same: 3 }), '12% of players said it.');
+});
+
+test('both pages link a tab icon that the server sends as an SVG', async () => {
+  const app = createApp({}).listen(0);
+  try {
+    const base = `http://localhost:${app.address().port}`;
+    for (const page of ['/', '/about.html']) {
+      const icon = (await (await fetch(base + page)).text()).match(/<link rel="icon"[^>]*href="([^"]+)"/)?.[1];
+      const res = await fetch(base + icon);
+      assert.equal(res.status, 200, `${page} links ${icon}`);
+      assert.match(res.headers.get('content-type'), /^image\/svg\+xml/);
+    }
+  } finally {
+    app.close();
+  }
 });

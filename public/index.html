@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stackillion: the daily tech stack</title>
 <meta name="description" content="Seven tech prompts a day. The rarer your answer, the taller your stack.">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Silkscreen:wght@400;700&family=Space+Mono&display=swap" rel="stylesheet">
 <style>
 :root{--glow:1;--ink:#161a33;--deep:#10132b;--cream:#f6ead0;--muted:#f6ead0b8;--coral:#e8685a;--teal:#3fb6a8;--pix:'Silkscreen',monospace;--mono:'Space Mono',monospace;--read:'Atkinson Hyperlegible Next',system-ui,sans-serif}
@@ -29,8 +30,10 @@ h1{font:700 clamp(36px,9vw,104px) var(--pix);text-shadow:4px 4px 0 var(--ink),0 
 #card h2{font:700 22px/1.3 var(--read)}
 #card small{display:block;margin-bottom:6px;font:700 13px var(--read);color:#161a33c0}
 #dock{box-shadow:0 4px 0 #0006,0 0 calc(26px*var(--glow)) #3fb6a866;left:50%;bottom:16px;transform:translateX(-50%);width:min(440px,calc(100vw - 24px));padding:10px}
-#stats{text-shadow:0 0 calc(10px*var(--glow)) #3fb6a8cc;display:flex;justify-content:space-between;font-family:var(--pix);margin-bottom:8px}
-form{display:flex;gap:8px}
+#stats{text-shadow:0 0 calc(10px*var(--glow)) #3fb6a8cc;display:grid;grid-template-columns:1fr auto 1fr;min-height:1.4em;font-family:var(--pix);margin-bottom:8px}
+#score{text-align:right}
+form{display:flex;gap:8px;height:48px}
+#climb{display:block;width:100%;height:48px;font-size:16px}
 input{box-shadow:0 0 calc(12px*var(--glow)) #3fb6a844;flex:1;min-width:0;font:16px var(--mono);padding:10px;background:#242a4d;color:var(--cream);border:2px solid var(--teal);caret-color:var(--coral)}
 #msg{margin-top:6px;min-height:2.8em;font:15px/1.4 var(--read)}
 #skip{box-shadow:0 0 calc(10px*var(--glow)) #f6ead040;background:transparent;color:var(--cream);border:2px solid var(--cream);padding:12px 10px}
@@ -102,6 +105,7 @@ button:disabled{opacity:.5;cursor:default;box-shadow:none}
 <div class="layer panel" id="dock" hidden>
   <div id="stats"><span id="time"></span><span id="height"></span><span id="score"></span></div>
   <form id="f"><input id="a" maxlength="120" autocomplete="off" autocapitalize="off" aria-label="Your answer" placeholder="Type your answer"><button id="drop">Drop</button><button type="button" id="skip">Skip</button></form>
+  <button type="button" id="climb" hidden>▲ Climb</button>
   <p id="msg" role="status"></p>
 </div>
 <section class="layer" id="end" hidden aria-labelledby="rank">
