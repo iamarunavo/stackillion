@@ -4,7 +4,7 @@ A daily tech trivia game where a correct answer scores more when fewer people wo
 
 **Play it: [stackillion.fly.dev](https://stackillion.fly.dev)**
 
-![A round in progress: the prompt is top left, five answered blocks are stacked in the middle, and the answer box shows the clock, height and score](docs/images/mid-round.png)
+![A round in progress: the prompt is top left, five answered blocks are stacked in the middle, and the Climb button waits below the height and score](docs/images/mid-round.png)
 
 ![The result screen: rank, total score and the points for each of the seven answers](docs/images/result.png)
 
