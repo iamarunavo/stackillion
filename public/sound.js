@@ -3,13 +3,12 @@
 import { rarity } from './stats.js';
 
 export const SOUND_KEY = 'stackillion.sound';
-const VOLUME = .5;
+const VOLUME = .3;
 const JOKE = 'joke';
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 // The sound tier for each rarity() level. A miss, level 0, plays the power-down instead.
 const SOUND_TIER = [1, 1, JOKE, 2, 3, 4, 5];
 const tierOf = pts => SOUND_TIER[rarity(pts)];
-const clicks = seconds => seconds > 0 ? Math.max(4, Math.round(seconds * 16)) : 0;
 
 // Reading localStorage itself throws when the browser blocks site data.
 function browserStorage() {
@@ -22,7 +21,7 @@ function browserStorage() {
  * Without Web Audio the game is silent, and if storage throws the choice lasts for the visit. Neither case throws.
  */
 export function createSound({ makeContext = () => new AudioContext(), storage = browserStorage() } = {}) {
-  let on = true, machine, lastSecond;
+  let on = true, machine;
   try { on = storage.getItem(SOUND_KEY) !== 'off'; } catch {}
 
   // Built at the first sound, so inside the click that browsers require; null when there is no audio.
@@ -45,18 +44,11 @@ export function createSound({ makeContext = () => new AudioContext(), storage = 
       return on;
     },
     start: () => play(m => m.start()),
-    prompt: () => play(m => m.prompt()),
     wrong: () => play(m => m.wrong()),
     suggest: () => play(m => m.suggest()),
-    /** At 0 points the power-down. Otherwise the landing for the points' tier, then counter clicks over `countSeconds`. */
-    land: (points, countSeconds = 0) => play(m => m.land(points, countSeconds)),
-    /** Call it on every tick of the clock: it plays only when `secondsLeft` changes, and only from 5 down to 1. */
-    clock(secondsLeft) {
-      const changed = secondsLeft !== lastSecond;
-      lastSecond = secondsLeft;
-      if (changed && secondsLeft >= 1 && secondsLeft <= 5) play(m => m.clock(secondsLeft));
-    },
-    /** Counter clicks from 0.2 s for `countSeconds`, then `rankIndex + 1` bells, and a horn for the top two ranks. */
+    /** At 0 points the power-down. Otherwise the landing for the points' tier. */
+    land: points => play(m => m.land(points)),
+    /** After the score has counted up for `countSeconds`, `rankIndex + 1` bells, and a horn for the top two ranks. */
     end: (rankIndex, countSeconds = 0) => play(m => m.end(rankIndex, countSeconds)),
   };
 }
@@ -154,7 +146,6 @@ function makeMachine(ac) {
       hiss(t, { filter: 'bandpass', ff: 700, q: 2, d: .75, v: .05, hold: true });
       this.clunk(t + .72, .3);
     },
-    prompt(t) { for (let i = 0; i < 6; i++) hiss(t + i * .045, { filter: 'bandpass', ff: 3200, q: 5, d: .02, v: .25, wet: .1 }); },
     wrong(t) {
       for (const f of [70, 73.5]) tone(t, { type: 'sawtooth', f, d: .36, v: .09, hold: true, filter: 'lowpass', ff: 1600 });
       tone(t, { type: 'square', f: 140, d: .36, v: .03, hold: true });
@@ -178,14 +169,9 @@ function makeMachine(ac) {
       ({ 1: [72], 2: [76], 3: [79], 4: [76, 83], 5: [72, 76, 79] })[tier].forEach((m, i) => bell(at + i * .12, hz(m), { d: 1 + tier * .2, v: .06, parts: [1, 2, 3, 4.2, 5.4] }));
       if (tier === 5) this.clunk(at, .35);
     },
-    tick(t) { hiss(t, { filter: 'bandpass', ff: 2400 + Math.random() * 300, q: 6, d: .012, v: .22 }); },
     miss(t) {
       tone(t, { type: 'sawtooth', f: 160, f2: 30, d: .9, v: .12, hold: true, filter: 'lowpass', ff: 1200, ff2: 150 });
       hiss(t, { ff: 600, ff2: 100, d: .9, v: .05 });
-    },
-    clock(t, n) {
-      hiss(t, { filter: 'bandpass', ff: 1800, q: 4, d: .025, v: .3 });
-      if (n <= 3) { tone(t + .02, { type: 'square', f: 660, d: .1, v: .04, hold: true }); tone(t + .14, { type: 'square', f: 880, d: .1, v: .04, hold: true }); }
     },
     end(t, r) {
       for (let i = 0; i < r; i++) bell(t + i * .28, hz(67 + [0, 5, 7, 12, 16][i]), { d: 1.4, v: .07, parts: [1, 2, 3, 4.2, 5.4] });
@@ -193,30 +179,19 @@ function makeMachine(ac) {
     },
   };
 
-  function count(t, seconds) {
-    const n = clicks(seconds);
-    for (let i = 0; i < n; i++) sfx.tick(t + i * seconds / n);
-  }
-
   return {
     context: ac,
     // A short fade, because cutting the gain at once clicks.
     volume: on => out.gain.setTargetAtTime(on ? VOLUME : 0, ac.currentTime, .02),
     start: () => sfx.start(0),
-    prompt: () => sfx.prompt(0),
     wrong: () => sfx.wrong(0),
     suggest: () => sfx.suggest(0),
-    land(points, seconds) {
+    land(points) {
       if (points > 0) {
         sfx.thud(0, points);
         sfx.chime(.1, points);
-        count(.2, seconds);
       } else sfx.miss(0);
     },
-    clock: n => sfx.clock(0, n),
-    end(rankIndex, seconds) {
-      count(.2, seconds);
-      sfx.end(.2 + seconds + .1, rankIndex + 1);
-    },
+    end: (rankIndex, seconds) => sfx.end(.3 + seconds, rankIndex + 1),
   };
 }

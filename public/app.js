@@ -88,7 +88,7 @@ function fall(b) {
     shake = b.pts >= 70 ? 14 : 7;
     const climb = still ? null : riseFor(b.pts, H);
     if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
-    sound.land(b.pts, climb ? climb.ms / 1000 : 0);
+    sound.land(b.pts);
     dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
     if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
     if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
@@ -326,7 +326,6 @@ async function ask() {
   total = p.total;
   $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
   $('q').textContent = p.text;
-  if (p.index > 0) sound.prompt();
   $('msg').textContent = '';
   $('a').value = '';
   lock(false);
@@ -334,7 +333,6 @@ async function ask() {
   deadline = Date.now() + p.remaining * 1000;
   const tick = () => {
     left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    if (!busy) sound.clock(left);
     hud();
     if (left === 0 && !busy) giveUp('Out of time.');
   };
