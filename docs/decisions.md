@@ -20,6 +20,8 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **Ratings are made before play where possible.** Rating each answer alone gave uneven results: Grok came out rarer than Claude. The vetter already asked two models for tiered lists, so those lists are kept as an answer key at no extra cost. Asking the main model again about answers a fallback had judged was rejected. It costs quota and still rates answers in isolation.
 
+**An answer has one tier per topic.** Of 16 names rated on several prompts of one topic, 10 had different tiers. When the ratings differ, the most common one counts. The other rule tried, the open prompt's rating or else the average, gave all 10 the rarer tier. It put C# and Snapchat at 30 points instead of 10, and a third model's ratings of the 10 were closer to the common tier on 6 and to the rarer one on 3. The cost is that a name rated easy on a narrow prompt also scores low on the open one.
+
 **An answer missing from a full key gets tier 3 or higher.** Two models listing up to 30 answers each and both leaving it out suggests it is not common. A full key has 12 shared names. This number is separate from the depth rule.
 
 **A few tiers are set by hand.** The models have not caught up with some new products. A hand-kept table for everything was rejected as too much upkeep, so the list is only for misses found in play.

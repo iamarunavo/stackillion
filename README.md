@@ -101,7 +101,7 @@ An accepted answer then gets its points. Many are already on the **answer key**,
 
 ### What is stored
 
-Everything is in one SQLite file: each day's prompts, rounds in progress, what players answered, the points each answer got that day, saved judge decisions and the results of the prompt checks. No names or email addresses are stored. A player is a random id kept in their browser.
+Everything is in one SQLite file: each day's prompts, rounds in progress, what players answered, the points each answer got that day, the first rating of each new answer, saved judge decisions and the results of the prompt checks. No names or email addresses are stored. A player is a random id kept in their browser.
 
 Rounds are kept for a day, so a reload or a server restart does not end one. The points of each answer are kept for a week. The tables are defined in [`lib/game.js`](lib/game.js).
 
@@ -118,9 +118,9 @@ An accepted answer always scores one of six values:
 | 85 | Legacy code | 4: known mainly to enthusiasts |
 | 100 | 1 in a stackillion | 5: known mostly to specialists |
 
-Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later rating or a hand correction counts from the next day.
+Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). An answer has one tier per topic, so it is rated the same on every prompt of that topic. If its prompts were rated differently, the most common tier counts. The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later judge rating does not change an answer's tier. A rating by both models or a hand correction does, from the next day.
 
-This diagram shows where the points come from. A rating that two models made before play wins over the judge's rating at the moment of the answer.
+This diagram shows where the points come from. A rating by two models wins over the judge's rating of the answer.
 
 ```mermaid
 flowchart TD
@@ -130,9 +130,10 @@ flowchart TD
     H -->|yes| T["Use that tier"]
     H -->|no| J{"Joke answer?"}
     J -->|yes| F["Start at 15"]
-    J -->|no| K{"On the answer key?"}
-    K -->|"from both models"| T
-    K -->|"from one model"| V["Average the key's tier and the judge's"]
+    J -->|no| K{"Rated before in this topic?"}
+    K -->|"by both models"| T
+    K -->|"by the judge"| T
+    K -->|"by one model"| V["Average that tier and the judge's"]
     K -->|no| O["Judge's tier; at least 3<br/>if the key is full"]
     D --> B["Round to the nearest of the six values"]
     T --> B
@@ -144,8 +145,8 @@ flowchart TD
     S -->|no| N["Save these points for today"]
 ```
 
-- **Full answer key:** at least 12 answers that both models named. If neither model listed your answer, it is probably not common, so it gets tier 3 or higher.
-- **No rating:** an answer accepted by Wikipedia has no tier. If it is not on the key, it starts at 60 points.
+- **Full answer key:** at least 12 answers that both models named. An answer with no rating in its topic, and missing from a full key, is probably not common, so it gets tier 3 or higher.
+- **No rating:** an answer accepted by Wikipedia gets no judge rating. If nothing else in the topic has rated it, it starts at 60 points.
 - **Packages:** 100 weekly downloads or fewer start at 100 points, and 100 million or more start at 10. A package with fewer than 50 weekly downloads is not accepted.
 - **Player shares:** the game counts what players answer and shows the share. Different spellings of one answer share a count, so "git rebase" and "rebase" are the same. Only a browser's first round of the day is counted.
 
@@ -205,6 +206,7 @@ Fixed limits: each address may start 10 rounds a minute, and send 20 answers a m
 | `lib/judge.js` | Decides whether an answer is real and how rare it is |
 | `lib/llm.js` | Calls the model providers in order |
 | `lib/listed.js` | Looks up the tiers set by hand |
+| `lib/familiarity.js` | The tier of an answer within a topic |
 | `lib/match.js` | Points and name matching |
 | `lib/packages.js` | npm and PyPI lookups |
 | `lib/prompts.js` | Topics, twists and the prompt pool |
@@ -271,7 +273,7 @@ The server swaps out failed and banned prompts by itself when it starts and afte
 - **Hand-written prompts need a model.** Wikipedia cannot check "a device with a USB port". With no model available, these prompts accept nothing new.
 - **Ratings are estimates.** Two models can rate the same answer differently. The cache makes a rating consistent, not correct. A real answer can also be rejected.
 - **Some answer keys are thin or missing.** About 20 prompts are checked a day, soonest days first, so a new prompt can be played before it is checked. Some prompts have few shared answers. The judge's rating then stands alone.
-- **A rating stays for the day.** If an answer's first rating of the day is wrong, everyone who gives it that day gets the same points.
+- **A first rating stays.** If the judge's first rating of a new answer is wrong, it stands for the whole topic until both models rate the answer or a tier is set by hand. Points already saved for a day do not change.
 - **Package scores follow downloads.** Downloads include installs as a dependency, so an obscure package can look popular. Prompts such as "a package for testing" match words in the package's description, which can be wrong both ways.
 - **One server, one disk, one region.** If it goes down, the game is down. Fly takes daily snapshots of the volume, but there is no copy outside Fly. Request limits are kept in memory and reset on a restart.
 - **No accounts.** Your history and player id are in the browser's `localStorage`. Clearing it, or using another browser, makes you a new player. That allows a second round on the same day, so one person can skew the player shares.
