@@ -15,7 +15,7 @@ npm start    # http://localhost:3000
 
 ### Running without API keys
 
-The game starts without keys. Package prompts work as normal. Open prompts fall back to Wikipedia, which rejects some correct answers and gives no rarity rating, so most accepted answers start at 60 points.
+The game starts without keys. Package prompts work as normal. Open prompts fall back to Wikipedia, which rejects some correct answers and gives no rarity rating, so most accepted answers start at 60 points. Hand-written prompts accept only listed answers.
 
 To work on the page without any network calls to a judge, use the test server. It accepts any answer that contains `xqk` and follows the prompt's letter or spelling rule:
 
@@ -66,7 +66,53 @@ npm run preview-days -- --reroll   # rebuild your local days after today
 npm run preview-days -- --vet 5    # score 5 prompts; needs both providers and uses quota
 ```
 
-Days that are already saved do not change until a reroll. To keep one prompt out of new days, add its id, such as `"hardware:any"`, to `data/banned-prompts.json`.
+Days that are already saved do not change until a reroll.
+
+## Adding or removing a prompt
+
+Hand-written prompts are in [`data/prompts.json`](data/prompts.json), one per line:
+
+```json
+{"topic":"device","id":"usb","twist":"object","casual":true,"text":"Name a type of device with a USB port"},
+```
+
+- `topic`: a day takes each topic once, so reuse an existing topic where it fits. Answers to `device`, `part` and `product` are named by product line.
+- `id`: unique within the topic. Saved data uses `topic:id`, here `device:usb`, so do not rename one.
+- `twist`: one of `plain`, `object`, `does`, `not`, `when`, `pick`, `look`, `place` or `pop`.
+- `casual`: `true` if a non-programmer can answer it.
+- `text`: starts with "Name " and is unique. Write it so that nobody can argue about what fits.
+
+The last line has no comma. A model has to judge these prompts, so try a right and a wrong answer in `judge-check` (see below).
+
+To remove a prompt, delete its line. To keep any prompt out of new days, including a generated one, add its id to [`data/banned-prompts.json`](data/banned-prompts.json):
+
+```json
+["hardware:any", "web:browser"]
+```
+
+A saved day holds its own copy of each prompt. The server swaps banned prompts out of days after today after its next vetting. If the vetter is off, run `npm run preview-days -- --reroll`. A deleted prompt that is not banned stays in saved days until a reroll.
+
+Check the result:
+
+```bash
+npm test
+npm run check
+npm run judge-check -- <guesses>   # only your new cases; uses quota
+```
+
+## Correcting a rating
+
+1. Run `node scripts/review-tiers.mjs`. It lists answers on today's and later days that the two models rated two or more tiers apart. It reads `DB_PATH`, or `stackillion.db`, and changes nothing. On Fly, use `fly ssh console -C "node /app/scripts/review-tiers.mjs"`.
+2. Add a line to [`data/listed-answers.json`](data/listed-answers.json) with the name, the tier (1 to 5) and the topic ids:
+
+   ```json
+   { "name": "Grok", "tier": 2, "topics": ["ai", "app"] }
+   ```
+
+   Tiers 1 to 5 score 10, 30, 60, 85 and 100 points. On a prompt with no qualifier, or with only a letter or spelling rule, a listed name is accepted without asking the judge. List only names that belong to the topic.
+3. Run `npm test`, `npm run check` and `npm run judge-check -- <name>`, then restart or deploy.
+
+Points already given today do not change. The correction counts from the next day.
 
 ## Changing the judge
 
@@ -76,11 +122,11 @@ The judge's instructions are in `SYSTEM` in [`lib/judge.js`](lib/judge.js).
 2. Run only that case, by naming the guess: `npm run judge-check -- Figma`.
 3. Make the change, then run the full set with `npm run judge-check`.
 
-The full set makes about 50 model calls. They use the same provider quota as a running game but are not counted in `JUDGE_DAILY_CAP`. A free tier may allow only about 100 requests a day per model, so run the full set once, near the end.
+The full set makes about 80 model calls. They use the same provider quota as a running game but are not counted in `JUDGE_DAILY_CAP`. A free tier may allow only about 100 requests a day per model, so run the full set once, near the end.
 
 Verdicts are saved for good. After a change, clear your local ones with `node scripts/judge-cache.mjs clear`, or only the matching ones with `node scripts/judge-cache.mjs clear figma`.
 
-If the judge accepts a new product but gets its rarity wrong, add a line to [`data/listed-answers.json`](data/listed-answers.json) instead, with its name, tier (1 to 5) and topic ids. Restart the server afterwards.
+If the judge accepts an answer but gets its rarity wrong, [correct the rating](#correcting-a-rating) instead.
 
 ## Comments in code
 
