@@ -20,6 +20,14 @@ const KEEP_DAYS = 60;
 const DAY = 86_400_000;
 const shift = (date, n) => new Date(Date.parse(date) + n * DAY).toISOString().slice(0, 10);
 
+/** How long until midnight UTC ends `date`, in words, or null once it has. */
+export function untilNext(date, now) {
+  const minutes = Math.ceil((Date.parse(shift(date, 1)) - now) / 60_000);
+  if (minutes <= 0) return null;
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return [h && `${h} h`, m && `${m} min`].filter(Boolean).join(' ');
+}
+
 /** Returns a new history with the day's best score kept, trimmed to the most recent days. */
 export function recordDay(history, date, score) {
   const next = { ...history, [date]: Math.max(score, history[date] ?? 0) };
