@@ -237,11 +237,13 @@ The live game runs on [Fly.io](https://fly.io) as one always-on machine with 256
 
 [`fly.toml`](fly.toml) and the [`Dockerfile`](Dockerfile) hold the setup. The provider settings (`JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY` and, if used, `GEMINI_MODEL`) are stored as Fly secrets.
 
+Merging to `main` deploys the game once the tests pass. The deploy is skipped if only docs or tests changed since the live version. It uses a Fly deploy token stored as the GitHub secret `FLY_API_TOKEN`.
+
+To deploy by hand:
+
 ```bash
 fly deploy --ha=false
 ```
-
-The `Dockerfile` also copies a `scripts/` folder that is not part of this repository. To deploy from a fresh clone, remove that line first.
 
 `--ha=false` keeps it to one machine, which the single SQLite file needs. Do not run `fly launch`: it can rewrite `fly.toml` so that the machine stops when idle.
 

@@ -54,10 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build the image
-        run: |
-          # scripts/ is not in the repository, but the Dockerfile copies it
-          mkdir -p scripts
-          docker build -t stackillion .
+        run: docker build -t stackillion .
       - name: Check that it starts
         run: |
           docker run -d --name app -p 3000:3000 stackillion
@@ -65,3 +62,26 @@ jobs:
       - name: Show the app log if something fails
         if: failure()
         run: docker logs app
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: [unit, e2e, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+      - name: Deploy unless only docs or tests changed
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          # The image label is the commit that is live. Comparing with it, not the last push, picks up changes a failed or skipped run left behind.
+          live=$(flyctl image show --json | jq -r '.[0].Tag')
+          if git cat-file -e "$live^{commit}" 2>/dev/null &&
+             git diff --quiet "$live" HEAD -- . ':!*.md' ':!LICENSE' ':!docs' ':!test' ':!e2e' ':!.github'; then
+            echo "Nothing the site uses has changed since $live, so there is nothing to deploy."
+            exit 0
+          fi
+          flyctl deploy --remote-only --ha=false --image-label "$GITHUB_SHA"
