@@ -59,14 +59,22 @@ const LIMITS = {
 const OTHER_LIMIT = [['api', 120, MINUTE]];
 const SLOW_DOWN = { error: 'slow down', reason: 'Slow down a little and try again.' };
 
-/** One vetting step, then a repair of the stored days if it scored a prompt. It never rejects, so one failure can't end the timer's work. */
-export async function vetAndRepair(vetter, game) {
+/** Swaps weak prompts out of future days. It never throws: the game can run on the days it has. */
+function repair(game) {
   try {
-    if (await vetter.vetNext() !== 'vetted') return;
     const swapped = game.repairDays();
     if (swapped) console.log(`Swapped ${swapped} weak prompt(s) out of future days.`);
   } catch (error) {
-    console.error('vetting or day repair failed:', error.message);
+    console.error('day repair failed:', error.message);
+  }
+}
+
+/** One vetting step, then a repair if it scored a prompt. It never rejects, so one failure can't end the timer's work. */
+export async function vetAndRepair(vetter, game) {
+  try {
+    if (await vetter.vetNext() === 'vetted') repair(game);
+  } catch (error) {
+    console.error('vetting failed:', error.message);
   }
 }
 
@@ -119,6 +127,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   restorePending(dbPath);
   const db = openDb(dbPath);
   const game = createGame({ db });
+  repair(game); // a prompt banned in this release leaves the days already picked
   const port = Number(process.env.PORT) || 3000;
   createApp(game).listen(port, () => console.log(`Stackillion on http://localhost:${port}`));
   const llm = createLlm({ env: process.env, timeoutMs: 30_000 });

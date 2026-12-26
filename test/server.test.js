@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { openDb } from '../lib/game.js';
+import { createGame, openDb } from '../lib/game.js';
+import { dayAt } from '../public/day.js';
 import { createApp } from '../server.js';
 
 const serverFile = fileURLToPath(new URL('../server.js', import.meta.url));
@@ -99,6 +100,24 @@ test('a round carries on after the server process restarts', slow, async t => {
   const again = await second.post('/api/next', { id });
   assert.equal(again.status, 200);
   assert.equal((await again.json()).text, shown.text);
+});
+
+test('a prompt that failed the depth check leaves the upcoming days when the server starts', slow, async t => {
+  const dir = freshDir();
+  const db = openDb(dbIn(dir));
+  const tomorrow = dayAt(Date.now() + 86_400_000);
+  createGame({ db }).dayPrompts(tomorrow);
+  const promptsOf = from => JSON.parse(from.prepare('SELECT prompts FROM days WHERE date = ?').get(tomorrow).prompts).map(p => p.id);
+  const [weak, ...others] = promptsOf(db);
+  db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 1, 1, 0, 0, 'a,b', 1, 0)").run(weak);
+  db.close();
+  const server = await startServer(t, dir);
+  await server.stop();
+  const after = new DatabaseSync(dbIn(dir), { readOnly: true });
+  const ids = promptsOf(after);
+  after.close();
+  assert.ok(!ids.includes(weak));
+  assert.ok(others.every(id => ids.includes(id)));
 });
 
 test('a .restore file replaces the database at start, and the old file keeps its journal', slow, async t => {
