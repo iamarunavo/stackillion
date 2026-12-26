@@ -20,19 +20,19 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **Ratings are made before play where possible.** Rating each answer alone gave uneven results: Grok came out rarer than Claude. The vetter already asked two models for tiered lists, so those lists are kept as an answer key at no extra cost. Asking the main model again about answers a fallback had judged was rejected. It costs quota and still rates answers in isolation.
 
-**An answer has one tier per topic.** Of 16 names rated on several prompts of one topic, 10 had different tiers. When the ratings differ, the most common one counts. The other rule tried, the open prompt's rating or else the average, gave all 10 the rarer tier. It put C# and Snapchat at 30 points instead of 10, and a third model's ratings of the 10 were closer to the common tier on 6 and to the rarer one on 3. The cost is that a name rated easy on a narrow prompt also scores low on the open one.
+**An answer has one tier per topic.** Of 16 names rated on several prompts of one topic, 10 had different tiers. When the ratings differ, the most common one counts. The other rule tried, the open prompt's rating or else the average, gave all 10 the rarer tier. It put C# and Snapchat at 30 points instead of 10, and a third model's ratings of the 10 were closer to the common tier on 6 and to the rarer one on 3. The cost is that a name rated easy on a narrow prompt also scores low on the open one. As more prompts are rated, a tier can only move towards common.
 
 **An answer missing from a full key gets tier 3 or higher.** Two models listing up to 30 answers each and both leaving it out suggests it is not common. A full key has 12 shared names. This number is separate from the depth rule.
 
 **A few tiers are set by hand.** The models have not caught up with some new products. A hand-kept table for everything was rejected as too much upkeep, so the list is only for misses found in play.
 
-**Wikipedia page views are not used.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them too rare. People rarely look up the tools they use. The ranges overlap, so no threshold fixes it.
+**Wikipedia page views do not affect scores.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them too rare. People rarely look up the tools they use. The ranges overlap, so no threshold fixes it.
 
 **Scores snap to fixed levels.** Every final score is 10, 15, 30, 60, 85 or 100, so a score always has a name.
 
 **Points are fixed for the day.** The first accepted use of an answer saves its points, and every player who gives it that day gets them. Player shares stay on screen and do not change points. Package prompts still score by downloads. The points used to blend the rating with player counts, so the same answer paid differently depending on when you played. A lower player weight was rejected. At a weight of 10, a 100-point answer drops to 85 once 1 of 2 players gives it. At 25, it drops after 2 of 4. Fixed ratings with a manual check are also the closest to Krillion's FAQ.
 
-**Outside measures of rarity are not used.** Word frequency from `wordfreq` disagreed with our tiers on 29% of pairs over 258 answers. Stack Overflow tag counts disagreed on about 1 in 6 pairs of programming languages. Google Trends has an apply-only alpha API, and low search volumes show as 0 or as noise.
+**Outside measures of rarity are not used.** Word frequency from `wordfreq` disagreed with our tiers on 29% of pairs over 258 answers. Stack Overflow tag counts disagreed on about 1 in 6 pairs of programming languages. Google Trends has an apply-only alpha API, and low search volumes show as 0 or as noise. Hacker News mentions and Wikipedia page views each disagree with our tiers on about 1 in 6 pairs, and page views fail on programming concepts. These counts are used offline, to find ratings worth checking by hand. They never set a score.
 
 **Doubtful ratings are checked by hand.** A maintenance script lists answers that the two models rated two or more tiers apart. Corrections go in `data/listed-answers.json`.
 
@@ -73,6 +73,8 @@ The choices that still shape the code, and why they were made. All date from Dec
 **Node built-ins only, with SQLite.** One process and one file are enough for this load. The only development dependency is Playwright.
 
 **Fly.io, one machine, always on.** The game needs a process that keeps running for the vetter, and a disk that survives deploys. Serverless hosts lack the disk, and free tiers elsewhere sleep or wipe it. The cost was about $2.34 a month, within Fly's $5 free allowance at the time.
+
+**Merging to `main` deploys.** GitHub Actions runs the unit tests, the browser tests and a build of the Docker image first, and deploys only if all pass. The deploy compares `main` with the commit that is live, not with the last push, so a failed deploy is picked up by the next one. Changes to docs and tests alone do not restart the game.
 
 **A database is restored at start-up.** Replacing a SQLite file while it is open is unsafe, so an upload waits next to it and is checked and swapped in at the next start.
 
