@@ -67,6 +67,7 @@ test('the answer key sets the tier, and the judge only fills the gaps', () => {
   assert.equal(keyedTier({ tier: 2, models: 2 }, 4, 20), 2, 'both models named it: the key wins');
   assert.equal(keyedTier({ tier: 2, models: 1 }, 4, 20), 3, 'one model named it: average with the judge');
   assert.equal(keyedTier(null, 1, 20), 3, 'off a full key: not common');
+  assert.equal(keyedTier(null, 1, 12), 3, 'a key with 12 agreed names is full');
   assert.equal(keyedTier(null, 1, 11), 1, 'off a thin key: the judge stands');
   assert.equal(keyedTier(null, 5, 20), 5);
   assert.equal(keyedTier(null, undefined, 20), undefined, 'unrated stays unrated');

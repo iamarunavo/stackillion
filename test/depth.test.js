@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { depthOf, keyOf, deepEnough, createVetter, BACKOFF_MS, SET_ASIDE_MS } from '../lib/depth.js';
-import { createBudget } from '../lib/limits.js';
+import { createBudget, DAILY_CAP, VET_CAP } from '../lib/limits.js';
 import { openDb } from '../lib/game.js';
 import { buildPool, pickDay, PRODUCT_LINES } from '../lib/prompts.js';
 
@@ -18,10 +18,13 @@ test('depth counts only names that both models give, banded by their average tie
   assert.deepEqual(depthOf([a]), { agreed: 0, easy: 0, mid: 0, rare: 0 }, 'one list agrees with nothing');
 });
 
-test('a prompt is deep enough with 12 agreed names and 2 in every band', () => {
-  assert.equal(deepEnough({ agreed: 12, easy: 2, mid: 2, rare: 2 }), true);
-  assert.equal(deepEnough({ agreed: 11, easy: 4, mid: 4, rare: 3 }), false);
-  assert.equal(deepEnough({ agreed: 30, easy: 20, mid: 9, rare: 1 }), false, 'no rare answers to reach');
+test('a prompt is deep enough with 7 agreed names, 2 of them easy and 2 harder', () => {
+  assert.equal(deepEnough({ agreed: 7, easy: 2, mid: 3, rare: 2 }), true);
+  assert.equal(deepEnough({ agreed: 6, easy: 2, mid: 2, rare: 2 }), false);
+  assert.equal(deepEnough({ agreed: 7, easy: 5, mid: 2, rare: 0 }), true, 'mid answers count as harder');
+  assert.equal(deepEnough({ agreed: 7, easy: 5, mid: 0, rare: 2 }), true, 'rare answers count as harder');
+  assert.equal(deepEnough({ agreed: 7, easy: 6, mid: 1, rare: 0 }), false, 'too few harder answers to reach');
+  assert.equal(deepEnough({ agreed: 7, easy: 1, mid: 4, rare: 2 }), false, 'too few easy answers');
 });
 
 test('the day generator avoids prompts it is told to, but never runs out', () => {
@@ -55,7 +58,16 @@ test('the vetter scores upcoming prompts first and stores the result', async () 
   assert.equal(budget.used(), 2, 'each provider call is spent from the daily budget');
 });
 
-test('the vetter keeps to half the daily budget and is off without two providers', async () => {
+test('the vetter leaves most of a full daily budget to players', async () => {
+  const db = openDb(':memory:');
+  const budget = createBudget({ db, cap: DAILY_CAP });
+  const vetter = createVetter({ db, llm: fakeLlm(deep, deep), budget, pool: buildPool() });
+  budget.spend(VET_CAP - 2);
+  assert.equal(await vetter.vetNext(), 'vetted');
+  assert.equal(await vetter.vetNext(), 'busy');
+});
+
+test('the vetter keeps to half a small daily budget and is off without two providers', async () => {
   const db = openDb(':memory:');
   const budget = createBudget({ db, cap: 10 });
   budget.spend(5);
