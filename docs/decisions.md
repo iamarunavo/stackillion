@@ -62,6 +62,8 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 ## Interface
 
+**The prompt is centred until a block drops, then moves to the top.** In the corner it was easy to miss. Keeping it centred all the time, with the tower pushed lower, was rejected because it hides too much of the tower.
+
 **The server owns the clock and sends one prompt at a time.** The browser cannot see prompts early or stop the timer.
 
 **Sounds are made in code.** There are no audio files to license or download. Countdown and ticking sounds were removed after play-testing. Sound has its own switch, separate from the reduced-motion setting.

@@ -264,17 +264,26 @@ export function drawDuck(ctx, x, y, scale, { state = 'idle', hat = 'none', ms = 
   ctx.drawImage(frame.canvas, left, top, WIDTH * scale, HEIGHT * scale);
 }
 
-export const LEG = 6; // height of the crane platform Ducky stands on
-const GAP = 30; // its usual height above the tower
+const HEADROOM = 6; // space kept above Ducky, so a cheering hop stays clear of the card
+const FOOTROOM = 3; // and below, above the dock
+const TOWER_OVERLAP = 6; // how far Ducky may reach behind the tower on a narrow screen
+const BOB = 3, BOB_MS = 900;
+const DIP = 8, DIP_PER_CLIMB = .12;
 
 /**
- * Where the platform hangs, in canvas pixels: `x` is its middle and `y` its top. `aside` runs from 0 (over the tower) to 1 (beside it).
- * card: { right, bottom } of the prompt card, which Ducky stays below when they would meet.
+ * Where Ducky floats: the sprite's top-left corner, halfway between the left edge and the tower, or null where there is no room.
+ * Everything is in canvas pixels. `dockTop` and `card` ({ left, top, right, bottom }) are what he keeps clear of, and
+ * `climb` is how far the camera is lifted above its usual place.
  */
-export function cranePlace({ width, top, blockWidth, aside, sway = 0, card }) {
-  const x = width / 2 + aside * (blockWidth / 2 + WIDTH / 2 + 2) + sway * (1 - aside);
-  const ceiling = card.right > x - WIDTH / 2 ? card.bottom : 0;
-  const y = Math.max(ceiling + HEIGHT + 2, top - GAP);
-  // Over the tower, keeping off the blocks matters more than keeping below the card.
-  return { x, y: aside > .9 ? y : Math.min(top - LEG - 2, y) };
+export function duckPlace({ width, blockWidth, dockTop, card, ms, still, climb }) {
+  const tower = (width - blockWidth) / 2;
+  const x = Math.max(0, Math.round((tower - WIDTH) / 2));
+  if (x + WIDTH - tower > TOWER_OVERLAP) return null;
+  const underCard = card.left < x + WIDTH && card.right > x;
+  const highest = Math.ceil(underCard ? card.bottom : 0) + HEADROOM;
+  const lowest = Math.floor(dockTop) - FOOTROOM - HEIGHT;
+  if (lowest - highest < BOB) return null;
+  const rest = Math.round(highest + (lowest - BOB - highest) * .6);
+  const bob = still ? 0 : Math.round(BOB / 2 * (1 + Math.sin(ms / BOB_MS)));
+  return { x, y: Math.min(lowest, rest + bob + Math.min(DIP, climb * DIP_PER_CLIMB)) };
 }

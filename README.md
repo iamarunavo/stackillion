@@ -4,7 +4,7 @@ A daily tech trivia game where a correct answer scores more when fewer people wo
 
 **Play it: [stackillion.fly.dev](https://stackillion.fly.dev)**
 
-![A round in progress: the prompt is top left, five answered blocks are stacked in the middle, and the Climb button waits below the height and score](docs/images/mid-round.png)
+![A round in progress: the prompt is in a slim bar at the top, five answered blocks are stacked in the middle, and the Climb button waits below the height and score](docs/images/mid-round.png)
 
 ![The result screen: rank, total score and the points for each of the seven answers](docs/images/result.png)
 
@@ -14,9 +14,9 @@ Everyone gets the same seven prompts each day. The game is plain JavaScript on N
 
 ## How a round works
 
-1. You see a prompt, such as "Name a Git command" or "Name an npm package that starts with C", and have 25 seconds to answer.
+1. You see a prompt, such as "Name a Git command" or "Name an npm package that starts with C", in the centre of the screen, and have 25 seconds to answer.
 2. A wrong answer costs nothing but time, so you can try again until the clock runs out. A close misspelling gets "Did you mean X?"
-3. A correct answer drops a block on your stack. Rarer answers score more and make taller blocks. Skipping or running out of time scores 0.
+3. A correct answer drops a block on your stack. The prompt moves to a slim bar at the top so you can see the block land. Rarer answers score more and make taller blocks. Skipping or running out of time scores 0.
 4. The game shows what share of players gave your answer, or "Nobody else has said this yet." It then waits until you click **▲ Climb**. The clock does not run during the pause. After the last prompt, the button says **▲ See your stack**.
 5. The result screen shows your total out of 700, your rank and your last 14 days. You get one round a day, so it counts down to the next stack at midnight UTC.
 

@@ -1,4 +1,4 @@
-import { cranePlace, drawDuck, HEIGHT as DUCK_H, isDecember, LEG, WIDTH as DUCK_W } from './duck.js';
+import { drawDuck, duckPlace, HEIGHT as DUCK_H, isDecember, WIDTH as DUCK_W } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine, untilNext } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
 import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
@@ -46,6 +46,47 @@ size();
 // Measured only when the dock appears or changes height, because reading it in draw() forces a layout every frame.
 new ResizeObserver(() => { dockTop = $('dock').getBoundingClientRect().top; }).observe($('dock'));
 
+let card = { left: 0, top: 0, right: 0, bottom: 0 }; // where the prompt card rests, in CSS pixels
+/** Keeps the centred card above the dock and records its place. Offsets ignore the slide in setCard. */
+function placeCard() {
+  const el = $('card'), viewTop = visibleArea()?.offsetTop ?? 0;
+  el.style.setProperty('--card-room', `${dockTop - 12 - el.offsetHeight - viewTop}px`);
+  card = { left: el.offsetLeft, top: el.offsetTop, right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight };
+}
+
+/** The part of the page above a phone keyboard, or null when it is unknown or the player has pinched to zoom. */
+function visibleArea() {
+  const area = window.visualViewport;
+  return area && !(area.scale > 1.01) ? area : null;
+}
+// iOS slides the page under its keyboard instead of resizing it, so the layout has to follow the visible part.
+function followView() {
+  const area = visibleArea(), root = document.documentElement;
+  if (area) {
+    root.style.setProperty('--view-top', `${area.offsetTop}px`);
+    root.style.setProperty('--view-height', `${area.height}px`);
+  } else for (const name of ['--view-top', '--view-height']) root.style.removeProperty(name);
+  root.classList.toggle('short', (area?.height ?? innerHeight) < 540);
+  placeCard();
+}
+for (const type of ['resize', 'scroll']) window.visualViewport?.addEventListener(type, followView);
+addEventListener('resize', followView);
+followView();
+const cardSizes = new ResizeObserver(placeCard);
+for (const id of ['card', 'dock']) cardSizes.observe($(id));
+
+/** Moves the prompt to the slim bar at the top, or back to the centre. */
+function setCard(up) {
+  const el = $('card'), from = el.getBoundingClientRect(); // read mid-slide too, so a quick second move starts where it is
+  const moved = el.classList.contains('up') !== up;
+  el.classList.toggle('up', up);
+  placeCard();
+  if (still || !moved || !from.width) return;
+  sliding?.cancel();
+  sliding = el.animate([{ transform: `translateY(${from.top - card.top}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.16,1,.3,1)' });
+}
+let sliding = null;
+
 const mix = (a, b, k) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - k) + parseInt(b.substr(j, 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); };
 const glowRect = (x, y, w, h, c, strength = 1) => {
@@ -60,29 +101,32 @@ const copyLayer = (l, x, y) => {
   gl.globalAlpha = 1;
   gl.drawImage(l.glow.canvas, x, y);
 };
-function glowingDuck(x, y, scale, options) {
+function glowingDuck(x, y, scale, options, opacity = 1) {
+  g.globalAlpha = opacity;
   drawDuck(g, x, y, scale, options);
+  g.globalAlpha = 1;
   // Take the city lights behind Ducky out of the glow, or they shine through the body.
-  gl.globalAlpha = 1;
+  gl.globalAlpha = opacity;
   gl.globalCompositeOperation = 'destination-out';
   drawDuck(gl, x, y, scale, options);
   gl.globalCompositeOperation = 'source-over';
-  gl.globalAlpha = .2;
+  gl.globalAlpha = .2 * opacity;
   drawDuck(gl, x, y, scale, options);
 }
-// The crane carries Ducky above the tower and swings aside while an answer is handled, so the block has a clear drop.
-let crane = null, card = { right: 0, bottom: 0 };
-new ResizeObserver(() => { card = $('card').getBoundingClientRect(); }).observe($('card'));
+let duck = null;
 
-function moveCrane(ms, top, bw) {
-  const dt = crane ? ms - crane.ms : 1e9;
-  const ease = (from, to, tau) => still || !crane ? to : from + (to - from) * (1 - Math.exp(-dt / tau));
-  const aside = ease(crane?.aside, busy ? 1 : 0, busy ? 40 : 220);
-  const place = cranePlace({
-    width: W, top, blockWidth: bw, aside, sway: still ? 0 : Math.sin(ms / 700) * 10,
-    card: { right: card.right / S, bottom: card.bottom / S },
+const DUCK_FADE_MS = 200;
+/** Ducky floats beside the tower, eases to a new height when the prompt card moves, and reacts to each answer. */
+function floatDuck(ms, blockWidth, frames) {
+  const place = duckPlace({
+    width: W, blockWidth, dockTop: dockTop / S, ms, still, climb: lift,
+    card: { left: card.left / S, top: card.top / S, right: card.right / S, bottom: card.bottom / S },
   });
-  crane = { ms, aside, x: place.x, y: ease(crane?.y, place.y, 90) };
+  if (!place) return duck = null;
+  const y = still || !duck ? place.y : approach(duck.y, place.y, .17, frames, .1);
+  duck = { x: place.x, y, since: duck?.since ?? ms };
+  const state = ms < mood.until ? mood.state : left > 0 && left <= 5 && !busy ? 'worried' : 'idle';
+  glowingDuck(duck.x, duck.y, 1, { state, hat: HAT, ms, still }, still ? 1 : Math.min(1, (ms - duck.since) / DUCK_FADE_MS));
 }
 const towerH = () => blocks.reduce((s, b) => s + b.h, 0);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -249,6 +293,8 @@ function draw(ms) {
     const scale = H < 190 ? 1 : 2; // short windows have no room for the big one under the title
     glowingDuck((W - DUCK_W * scale) / 2, gy - 4 - DUCK_H * scale, scale, { hat: HAT, ms, still });
   }
+  if (open) floatDuck(ms, bw, frames); // before the blocks, so a falling one passes in front of him
+  else duck = null;
   let top = gy - 4, misses = 0;
   for (const [i, b] of blocks.entries()) {
     top -= b.h;
@@ -292,17 +338,6 @@ function draw(ms) {
     const { x, y } = dustAt(p, aged(p));
     glowRect(x, y, 2, 2, p.c);
   }
-  if (open) {
-    moveCrane(ms, Math.min(top, ground - 4), bw); // stops at ground level when the view climbs past the tower
-    const hx = Math.round(crane.x), hy = Math.round(crane.y), half = 14;
-    glowRect(hx, 0, 1, hy, '#f6ead0', .5);
-    glowRect(hx - half, hy, half * 2, 2, '#f6ead0', .5);
-    glowRect(hx - half, hy + 2, 2, LEG - 2, '#f6ead0', .5);
-    glowRect(hx + half - 2, hy + 2, 2, LEG - 2, '#f6ead0', .5);
-    // Ducky rides the crane hook and reacts to each answer.
-    const state = ms < mood.until ? mood.state : left > 0 && left <= 5 && !busy ? 'worried' : 'idle';
-    glowingDuck(hx - DUCK_W / 2, hy - DUCK_H, 1, { state, hat: HAT, ms, still });
-  } else crane = null;
   if (smallBlur) {
     bloom.clearRect(0, 0, W, H);
     bloom.drawImage(gl.canvas, 0, 0);
@@ -358,8 +393,10 @@ async function ask() {
   if (mine !== run) return;
   if (p.done) return finish();
   total = p.total;
-  $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
+  $('num').replaceChildren(el('span', null, 'Prompt '), `${p.index + 1} of ${p.total}`);
   $('q').textContent = p.text;
+  $('card').hidden = false;
+  setCard(false);
   enter($('num'), $('q'));
   $('msg').textContent = '';
   $('a').value = '';
@@ -403,6 +440,7 @@ const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format
 async function after(result, message, name, points) {
   const mine = run;
   stopClock();
+  setCard(true);
   left = null;
   score += points;
   const timedOut = message === OUT_OF_TIME, landing = addBlock(name, points);
@@ -669,7 +707,7 @@ async function begin() {
   blocks = []; bits = []; score = 0; left = null; pan = null; cam = 0; rise = null; lift = 0; metres = shownMetres = 0; view = null;
   mood = { state: 'idle', until: 0 };
   $('title').hidden = $('start').hidden = $('end').hidden = true;
-  $('card').hidden = $('dock').hidden = false;
+  $('dock').hidden = false;
   showClimb(false);
   $('copied').textContent = '';
   lock(true);
