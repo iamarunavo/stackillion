@@ -167,7 +167,8 @@ test('the pool is topics and twists, with no answer lists', () => {
 });
 
 test('topics get twists by how broad they are', () => {
-  const pool = buildPool().filter(p => p.kind === 'open');
+  // Hand-written rows have no category; they must not count towards a built-in topic's twists.
+  const pool = buildPool().filter(p => p.kind === 'open' && p.category.length);
   const of = template => pool.filter(p => p.template === template);
   const qualifiers = template => of(template).filter(p => !p.letter && !p.rule && !p.id.endsWith(':any'));
   for (const [template, least] of [['hardware', 4], ['gadget', 4], ['retro', 3], ['editor', 2]]) {
@@ -280,9 +281,9 @@ test('the judge is not asked when a letter or spelling rule fails', async () => 
   const letter = await atOpenPrompt(p => p.letter, { judge });
   const wrongStart = letter.prompt.letter === 'z' ? 'a thing' : 'zz thing';
   assert.equal((await letter.game.answer(letter.id, wrongStart)).correct, false);
-  const rule = await atOpenPrompt(p => p.rule?.startsWith('without:'), { judge });
-  const c = rule.prompt.rule.split(':')[1];
-  assert.equal((await rule.game.answer(rule.id, `${c}${c}${c} unlisted`)).correct, false);
+  const rule = await atOpenPrompt(p => /^(has|without):/.test(p.rule ?? ''), { judge });
+  const [kind, c] = rule.prompt.rule.split(':');
+  assert.equal((await rule.game.answer(rule.id, kind === 'has' ? 'qqq' : `${c}${c}${c} unlisted`)).correct, false);
   assert.equal(judge.calls, 0);
 });
 
@@ -563,14 +564,18 @@ test('play statistics count accepted, rejected and skipped answers per prompt', 
   assert.equal(ok.db.prepare('SELECT accepted FROM prompt_stats WHERE prompt_id = ?').get(ok.prompt.id).accepted, 1);
 });
 
-async function atPackagePrompt(game) {
-  const { id, date } = game.start();
-  for (const prompt of game.dayPrompts(date)) {
-    game.next(id);
-    if (prompt.kind === 'package') return { id, prompt };
-    game.skip(id);
+async function atPackagePrompt({ game, tick }) {
+  for (let day = 0; day < 60; day++, tick(86_400_000)) {
+    const { id, date } = game.start();
+    const prompts = game.dayPrompts(date);
+    if (!prompts.some(p => p.kind === 'package')) continue;
+    for (const prompt of prompts) {
+      game.next(id);
+      if (prompt.kind === 'package') return { id, prompt };
+      game.skip(id);
+    }
   }
-  assert.fail('every day has a package prompt');
+  assert.fail('no package prompt in 60 days');
 }
 
 test('packages: unused ones are refused, outages are reported', async () => {
@@ -578,8 +583,9 @@ test('packages: unused ones are refused, outages are reported', async () => {
     [{ downloads: 3 }, /almost nobody/],
     [{ fetcher: async () => { throw new Error('offline'); } }, /not answering/],
   ]) {
-    const { game } = setup(options);
-    const { id, prompt } = await atPackagePrompt(game);
+    const setting = setup(options);
+    const { game } = setting;
+    const { id, prompt } = await atPackagePrompt(setting);
     assert.match((await game.answer(id, solve(prompt))).reason, pattern);
   }
 });
@@ -612,7 +618,7 @@ test('each day gets a stack number counted from launch', () => {
 
 test('product topics name answers by product line', () => {
   const pool = buildPool();
-  const products = new Set(['gadget', 'retro', 'console']);
+  const products = new Set(['gadget', 'retro', 'console', 'device', 'part', 'product']);
   const lined = pool.filter(p => products.has(p.template));
   assert.ok(lined.length >= 3 && lined.every(p => p.lines === true));
   assert.ok(pool.filter(p => !products.has(p.template)).every(p => !('lines' in p)));
