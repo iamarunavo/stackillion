@@ -42,10 +42,36 @@ test('an agreed rating replaces a remembered one', () => {
   assert.equal(f.tierFor(language, ['Zork', 'zork'], 5), 3);
 });
 
+test('an agreed tier is found by the guess, and the judge name comes first', () => {
+  const { f, seed } = setup();
+  seed('language:web', 'Elixir', 4, 2);
+  assert.equal(f.tierFor(language, ['Elixir language', 'Elixir'], 1), 4);
+  seed('language:web', 'Erlang', 2, 2);
+  assert.equal(f.tierFor(language, ['Erlang', 'Elixir'], 1), 2);
+});
+
+test('a remembered tier is found by the guess, and the judge name comes first', () => {
+  const { f } = setup();
+  f.tierFor(language, ['Zork', 'zork'], 5);
+  assert.equal(f.tierFor(language, ['Zork language', 'Zork'], 1), 5);
+  f.tierFor(language, ['Quill', 'quill'], 2);
+  assert.equal(f.tierFor(language, ['Quill', 'Zork'], 1), 2);
+});
+
 test('topics are kept apart', () => {
   const { f, seed } = setup();
   seed('concept:has-d', 'Dijkstra', 4, 2);
   assert.equal(f.tierFor({ id: 'algorithm:has-d', template: 'algorithm' }, ['Dijkstra', 'dijkstra'], 1), 1);
+});
+
+test('a remembered tier stays in its topic', () => {
+  const { f } = setup();
+  const algorithm = { id: 'algorithm:has-d', template: 'algorithm' };
+  const concept = { id: 'concept:has-d', template: 'concept' };
+  assert.equal(f.tierFor(concept, ['Dijkstra', 'dijkstra'], 4), 4);
+  assert.equal(f.tierFor(algorithm, ['Dijkstra', 'dijkstra'], 1), 1);
+  assert.equal(f.tierFor(concept, ['Dijkstra', 'dijkstra'], 5), 4);
+  assert.equal(f.tierFor(algorithm, ['Dijkstra', 'dijkstra'], 5), 1);
 });
 
 test('an answer nobody rated is not remembered', () => {
