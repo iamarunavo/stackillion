@@ -1,0 +1,6 @@
+[
+  { "name": "Grok", "tier": 2, "topics": ["ai", "app"] },
+  { "name": "Perplexity", "tier": 2, "topics": ["ai", "app", "company"] },
+  { "name": "Cursor", "tier": 3, "topics": ["ai", "app", "editor"] },
+  { "name": "Lovable", "tier": 3, "topics": ["ai", "app", "company", "tools"] }
+]
