@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
-import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
-import { createApp } from '../server.js';
+import { buildPool, pickDay, followsMix, REPEAT_DAYS } from '../lib/prompts.js';
+import { createApp, vetAndRepair } from '../server.js';
 import { solve as solveOpen } from '../e2e/support.mjs';
 
 const reply = (status, body) => ({ status, ok: status < 400, json: async () => body });
@@ -713,4 +713,134 @@ test('saved points are dropped after a week', () => {
   for (const date of ['2027-02-21', '2027-02-22', '2027-03-01']) add.run(date);
   game.start();
   assert.deepEqual(db.prepare('SELECT date FROM answer_points ORDER BY date').all().map(r => r.date), ['2027-02-22', '2027-03-01']);
+});
+
+const POOL = buildPool();
+const ids = day => day.map(p => p.id);
+const dayAfter = (date, n) => new Date(Date.parse(date) + n * 86_400_000).toISOString().slice(0, 10);
+const storedDay = (db, date) => JSON.parse(db.prepare('SELECT prompts FROM days WHERE date = ?').get(date).prompts);
+const storeDay = (db, date, day) => db.prepare('INSERT OR REPLACE INTO days (date, prompts) VALUES (?, ?)').run(date, JSON.stringify(day));
+const failDepth = (db, id) => db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/m1,gemini/m2', 1, 0)").run(id);
+const allBut = (...allowed) => ids(POOL).filter(id => !ids(allowed.flat()).includes(id));
+
+/** A day built from [twist, casual] pairs, one topic each, easiest first. */
+function dayOf(specs, taken = []) {
+  const day = [];
+  for (const [twist, casual] of specs) {
+    day.push(POOL.find(p => p.twist === twist && p.casual === casual && !taken.includes(p) && !day.some(d => d.template === p.template)));
+  }
+  return day.sort((a, b) => b.count - a.count);
+}
+
+/** Candidates with this twist, in topics the day has not used. */
+const spares = (day, twist, casual) => POOL.filter(p => p.twist === twist && p.casual === casual && !day.some(d => d.template === p.template));
+
+const MIXED = [['does', false], ['does', false], ['pop', true], ['when', true], ['plain', false], ['place', true], ['spelling', false]];
+
+/** Stores `day` two days ahead, bans its plain prompt and everything outside the day and `allowed`, and repairs. */
+function repairPlain(day, allowed) {
+  const { game, db } = setup({ banned: allBut(day.filter(p => p.twist !== 'plain'), allowed) });
+  storeDay(db, '2027-03-03', day);
+  const swapped = game.repairDays();
+  return { swapped, after: storedDay(db, '2027-03-03') };
+}
+
+test('failing and banned prompts are swapped out of future days, one for one', () => {
+  const { game, db } = setup();
+  game.dayPrompts('2027-03-01');
+  const today = storedDay(db, '2027-03-01');
+  const before = storedDay(db, '2027-03-05');
+  const [failing, banned] = [before[1], before[4]];
+  failDepth(db, failing.id);
+  failDepth(db, today[0].id);
+  const repairing = createGame({ db, now: () => Date.parse('2027-03-01T12:00:00Z'), banned: [banned.id] });
+  assert.ok(repairing.repairDays() >= 2);
+  const after = storedDay(db, '2027-03-05');
+  const kept = before.filter(p => p !== failing && p !== banned);
+  assert.deepEqual(after.filter(p => ids(kept).includes(p.id)), kept);
+  assert.equal(after.length, 7);
+  assert.ok(![failing.id, banned.id].some(id => ids(after).includes(id)));
+  assert.ok(followsMix(after));
+  assert.deepEqual(after.map(p => p.count), after.map(p => p.count).sort((a, b) => b - a));
+  assert.deepEqual(storedDay(db, '2027-03-01'), today);
+  const around = [];
+  for (let n = -REPEAT_DAYS + 1; n < REPEAT_DAYS; n++) {
+    const row = n && db.prepare('SELECT prompts FROM days WHERE date = ?').get(dayAfter('2027-03-05', n));
+    if (row) around.push(...ids(JSON.parse(row.prompts)));
+  }
+  assert.ok(after.filter(p => !kept.some(k => k.id === p.id)).every(p => !around.includes(p.id)));
+  assert.equal(repairing.repairDays(), 0);
+});
+
+test('a prompt is left in place when nothing can replace it', () => {
+  const { game, db } = setup({ banned: ids(POOL) });
+  const day = dayOf(MIXED);
+  storeDay(db, '2027-03-03', day);
+  assert.equal(game.repairDays(), 0);
+  assert.deepEqual(storedDay(db, '2027-03-03'), JSON.parse(JSON.stringify(day)));
+});
+
+test('a replacement is not used within 29 days either side', () => {
+  const day = dayOf(MIXED);
+  const only = spares(day, 'plain', false)[0];
+  for (const [offset, swaps] of [[-29, 0], [29, 0], [-30, 1], [30, 1]]) {
+    const { game, db } = setup({ banned: allBut(day.filter(p => p.twist !== 'plain'), only) });
+    storeDay(db, '2027-04-15', day);
+    storeDay(db, dayAfter('2027-04-15', offset), [only]);
+    assert.equal(game.repairDays(), swaps, `${offset} days away`);
+  }
+});
+
+test('a replacement that keeps the mix is chosen over a third of one twist', () => {
+  const day = dayOf(MIXED);
+  const fine = spares(day, 'look', false)[0];
+  const { swapped, after } = repairPlain(day, [...spares(day, 'does', false), fine]);
+  assert.equal(swapped, 1);
+  assert.ok(ids(after).includes(fine.id));
+});
+
+test('a third of one twist is better than a prompt with too few answers', () => {
+  const day = dayOf(MIXED);
+  const { swapped, after } = repairPlain(day, spares(day, 'does', false));
+  assert.equal(swapped, 1);
+  assert.equal(after.filter(p => p.twist === 'does').length, 3);
+});
+
+test('a swap that would leave too few casual prompts is not made', () => {
+  const day = dayOf([['does', false], ['does', false], ['pop', true], ['when', false], ['plain', true], ['place', false], ['spelling', false]]);
+  const { swapped, after } = repairPlain(day, spares(day, 'look', false));
+  assert.ok(spares(day, 'look', false).length);
+  assert.equal(swapped, 0);
+  assert.deepEqual(ids(after), ids(day));
+});
+
+test('a day saved before the mix gets no new spelling prompt, and its kept prompts stay as stored', () => {
+  const old = dayOf(Array(7).fill(['spelling', false])).map(({ twist, casual, ...p }) => p);
+  const { game, db } = setup({ banned: [old[2].id] });
+  storeDay(db, '2027-03-03', old);
+  assert.equal(game.repairDays(), 1);
+  const after = storedDay(db, '2027-03-03');
+  const kept = old.filter((_, i) => i !== 2);
+  assert.deepEqual(after.filter(p => ids(kept).includes(p.id)), kept);
+  const added = after.find(p => !ids(kept).includes(p.id));
+  assert.notEqual(added.twist, 'spelling');
+  assert.ok(!kept.some(p => p.template === added.template));
+});
+
+test('days are repaired after a vetting, and a failed repair does not stop the next one', async t => {
+  const results = ['busy', 'vetted', 'vetted'];
+  let repairs = 0;
+  const logged = t.mock.method(console, 'log', () => {});
+  const failed = t.mock.method(console, 'error', () => {});
+  const tick = () => vetAndRepair(
+    { vetNext: async () => results.shift() },
+    { repairDays: () => { if (!repairs++) throw new Error('locked'); return 2; } },
+  );
+  await tick();
+  assert.equal(repairs, 0);
+  await tick();
+  await tick();
+  assert.equal(repairs, 2);
+  assert.equal(failed.mock.callCount(), 1);
+  assert.equal(logged.mock.callCount(), 1);
 });
