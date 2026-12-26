@@ -29,7 +29,7 @@ To use the real judge, add keys to `.env` as shown in the [quick start](README.m
 
 ## Tests
 
-Run `npm test` and `npm run test:e2e` before you open a pull request. They run the unit tests and the browser tests. If you change the page, look at the screenshots it leaves in `.verify/`.
+Run `npm test` and `npm run test:e2e` before you open a pull request. They run the unit tests and the browser tests. If you change the page, look at the screenshots it leaves in `.verify/`. GitHub Actions runs the same tests on the pull request, and they must pass before it can be merged.
 
 For a bug, write a test that fails first, then fix it. Unit tests must not use the network: pass a fake `fetcher` or `judge`, as the existing tests do.
 
@@ -39,6 +39,7 @@ For a bug, write a test that fails first, then fix it. Unit tests must not use t
 - Title commits and pull requests `type(scope): subject`, for example `fix(judge): stop page views rating common answers as rare`.
 - Keep commits small. Each one should pass the tests, with a fix and its test together.
 - In the pull request, say why, what changed and how you checked it. Leave unrelated changes for another branch.
+- Merging to `main` deploys the live game, unless only docs or tests changed.
 
 ## Adding a topic or twist
 
@@ -106,7 +107,7 @@ npm test
    Tiers 1 to 5 score 10, 30, 60, 85 and 100 points. On a prompt with no qualifier, or with only a letter or spelling rule, a listed name is accepted without asking the judge. List only names that belong to the topic.
 2. Run `npm test`, then restart the server or deploy.
 
-Points already given today do not change. The correction counts from the next day.
+Points already saved today do not change. The correction applies to every prompt of the topics you list.
 
 ## Changing the judge
 

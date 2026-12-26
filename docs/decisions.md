@@ -26,7 +26,7 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **A few tiers are set by hand.** The models have not caught up with some new products. A hand-kept table for everything was rejected as too much upkeep, so the list is only for misses found in play.
 
-**Wikipedia page views are not used.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them too rare. People rarely look up the tools they use. The ranges overlap, so no threshold fixes it.
+**Wikipedia page views do not affect scores.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them too rare. People rarely look up the tools they use. The ranges overlap, so no threshold fixes it.
 
 **Scores snap to fixed levels.** Every final score is 10, 15, 30, 60, 85 or 100, so a score always has a name.
 
@@ -73,6 +73,8 @@ The choices that still shape the code, and why they were made. All date from Dec
 **Node built-ins only, with SQLite.** One process and one file are enough for this load. The only development dependency is Playwright.
 
 **Fly.io, one machine, always on.** The game needs a process that keeps running for the vetter, and a disk that survives deploys. Serverless hosts lack the disk, and free tiers elsewhere sleep or wipe it. The cost was about $2.34 a month, within Fly's $5 free allowance at the time.
+
+**Merging to `main` deploys.** GitHub Actions runs the unit tests, the browser tests and a build of the Docker image first, and deploys only if all pass. The deploy compares `main` with the commit that is live, not with the last push, so a failed deploy is picked up by the next one. Changes to docs and tests alone do not restart the game.
 
 **A database is restored at start-up.** Replacing a SQLite file while it is open is unsafe, so an upload waits next to it and is checked and swapped in at the next start.
 
