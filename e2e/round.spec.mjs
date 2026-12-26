@@ -349,3 +349,149 @@ test('on a narrow screen the side link stays clear of the controls and hides dur
   for (const other of ['#sound', '#end']) expect(await overlaps(link, page.locator(other)), `result screen: ${other}`).toBe(false);
   await shot(page, testInfo, 'narrow-link');
 });
+
+/** The card's place once its animations and the fonts have settled. */
+const cardPlace = page => page.evaluate(async () => {
+  const card = document.getElementById('card');
+  await document.fonts.ready;
+  await Promise.allSettled(card.getAnimations({ subtree: true }).map(a => a.finished));
+  const { left, top, right, bottom } = card.getBoundingClientRect();
+  return { left, top, right, bottom };
+});
+const UP = /(^|\s)up(\s|$)/;
+
+async function expectCentred(page) {
+  const card = page.locator('#card');
+  await expect(card).toBeVisible();
+  await expect(card).not.toHaveClass(UP);
+  const { width, height } = page.viewportSize();
+  await expect(async () => {
+    const { left, top, right } = await cardPlace(page);
+    expect(Math.abs((left + right) / 2 - width / 2), 'distance from the middle of the window').toBeLessThanOrEqual(2);
+    expect(top, 'top of the centred card').toBeGreaterThan(height * .12);
+  }).toPass({ timeout: 5000 });
+}
+
+async function expectUp(page) {
+  await expect(page.locator('#card')).toHaveClass(UP);
+  await expect.poll(async () => (await cardPlace(page)).top, { message: 'top of the raised card' }).toBeLessThan(24);
+}
+
+test('the prompt is centred while answering and moves up when a block drops', async ({ page }) => {
+  const { prompt, climb, input } = await startRound(page);
+  await expectCentred(page);
+  const climbToNext = async () => {
+    const text = await prompt.textContent();
+    await climb.click();
+    await expect(prompt).not.toHaveText(text);
+    await expectCentred(page);
+  };
+  while (!answerFor(await prompt.textContent())) {
+    await page.locator('#skip').click();
+    await climbToNext();
+  }
+
+  const before = await cardPlace(page);
+  await input.fill('wrong');
+  await input.press('Enter');
+  await expect(page.locator('#f')).toHaveClass(/shake/); // the answer was turned down
+  await expect(page.locator('#card')).not.toHaveClass(UP);
+  expect(await cardPlace(page), 'a wrong answer moved the card').toEqual(before);
+
+  await input.fill(answerFor(await prompt.textContent()));
+  await input.press('Enter');
+  await expectUp(page);
+  await climbToNext();
+
+  await page.locator('#skip').click();
+  await expectUp(page);
+  await climbToNext();
+});
+
+test('the longest prompt fits at 320 px', async ({ page }) => {
+  const longest = pool.map(p => p.text).reduce((a, b) => (b.length > a.length ? b : a));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route('**/api/next', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), text: longest } });
+  });
+  const { prompt, climb } = await startRound(page);
+  const expectFits = async state => {
+    await expect(prompt).toHaveText(longest);
+    await cardPlace(page); // wait for the card to stop moving
+    const { sideways, clipped } = await page.evaluate(() => {
+      const card = document.getElementById('card'), q = document.getElementById('q');
+      const text = document.createRange();
+      text.selectNodeContents(q);
+      const box = card.getBoundingClientRect(), t = text.getBoundingClientRect();
+      const cut = el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+      return {
+        sideways: document.documentElement.scrollWidth > 320 || box.left < 0 || box.right > 320,
+        clipped: cut(q) || cut(card) || t.left < box.left || t.right > box.right || t.top < box.top || t.bottom > box.bottom,
+      };
+    });
+    expect(sideways, `${state}: the page scrolls sideways`).toBe(false);
+    expect(clipped, `${state}: the prompt is cut off`).toBe(false);
+    for (const other of ['#dock', '#sound']) expect(await overlaps(page.locator('#card'), page.locator(other)), `${state}: the card covers ${other}`).toBe(false);
+  };
+  await expect(page.locator('#card')).not.toHaveClass(UP);
+  await expectFits('centred');
+  await page.locator('#skip').click();
+  await expect(climb).toBeVisible();
+  await expectUp(page);
+  await expectFits('raised');
+});
+
+test('the prompt stays in view above a phone keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const view = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: view, configurable: true });
+  });
+  await startRound(page);
+  await page.evaluate(() => {
+    Object.assign(visualViewport, { height: 500, offsetTop: 344, pageTop: 344 });
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await expect(async () => {
+    const { top, bottom } = await cardPlace(page);
+    expect(top, 'top of the card').toBeGreaterThanOrEqual(344);
+    expect(bottom, 'bottom of the card').toBeLessThanOrEqual(844);
+  }).toPass({ timeout: 5000 });
+  expect(await overlaps(page.locator('#card'), page.locator('#dock')), 'the card covers the answer box').toBe(false);
+});
+
+test('a reload keeps the prompt centred', async ({ page }) => {
+  const { prompt, climb } = await startRound(page);
+  const carryOn = async () => {
+    await page.reload();
+    await expect(page.locator('#start')).toHaveText('▲ Carry on');
+    await page.locator('#start').click();
+    await expect(page.locator('#skip')).toBeEnabled();
+    await expectCentred(page);
+  };
+  const text = await prompt.textContent();
+  await carryOn();
+  await expect(prompt).toHaveText(text);
+
+  await page.locator('#skip').click();
+  await expect(climb).toBeVisible();
+  await carryOn(); // from the pause, a reload opens the next prompt
+  await expect(prompt).not.toHaveText(text);
+});
+
+test('a failed request for the next prompt, then a retry, ends centred', async ({ page }) => {
+  const { prompt, climb } = await startRound(page);
+  const text = await prompt.textContent();
+  await page.locator('#skip').click();
+  await expect(climb).toBeVisible();
+  await page.route('**/api/next', route => route.fulfill({ status: 500, json: { error: 'something went wrong' } }));
+  await climb.click();
+  await expect(page.locator('#msg')).toHaveText(/^Lost the game server/);
+  await expectUp(page);
+
+  await page.unroute('**/api/next');
+  await climb.click();
+  await expect(prompt).not.toHaveText(text);
+  await expectCentred(page);
+});
