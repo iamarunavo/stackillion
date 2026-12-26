@@ -46,6 +46,47 @@ size();
 // Measured only when the dock appears or changes height, because reading it in draw() forces a layout every frame.
 new ResizeObserver(() => { dockTop = $('dock').getBoundingClientRect().top; }).observe($('dock'));
 
+let card = { left: 0, top: 0, right: 0, bottom: 0 }; // where the prompt card rests, in CSS pixels
+/** Keeps the centred card above the dock and records its place. Offsets ignore the slide in setCard. */
+function placeCard() {
+  const el = $('card'), viewTop = visibleArea()?.offsetTop ?? 0;
+  el.style.setProperty('--card-room', `${dockTop - 12 - el.offsetHeight - viewTop}px`);
+  card = { left: el.offsetLeft, top: el.offsetTop, right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight };
+}
+
+/** The part of the page above a phone keyboard, or null when it is unknown or the player has pinched to zoom. */
+function visibleArea() {
+  const area = window.visualViewport;
+  return area && !(area.scale > 1.01) ? area : null;
+}
+// iOS slides the page under its keyboard instead of resizing it, so the layout has to follow the visible part.
+function followView() {
+  const area = visibleArea(), root = document.documentElement;
+  if (area) {
+    root.style.setProperty('--view-top', `${area.offsetTop}px`);
+    root.style.setProperty('--view-height', `${area.height}px`);
+  } else for (const name of ['--view-top', '--view-height']) root.style.removeProperty(name);
+  root.classList.toggle('short', (area?.height ?? innerHeight) < 540);
+  placeCard();
+}
+for (const type of ['resize', 'scroll']) window.visualViewport?.addEventListener(type, followView);
+addEventListener('resize', followView);
+followView();
+const cardSizes = new ResizeObserver(placeCard);
+for (const id of ['card', 'dock']) cardSizes.observe($(id));
+
+/** Moves the prompt to the slim bar at the top, or back to the centre. */
+function setCard(up) {
+  const el = $('card'), from = el.getBoundingClientRect(); // read mid-slide too, so a quick second move starts where it is
+  const moved = el.classList.contains('up') !== up;
+  el.classList.toggle('up', up);
+  placeCard();
+  if (still || !moved || !from.width) return;
+  sliding?.cancel();
+  sliding = el.animate([{ transform: `translateY(${from.top - card.top}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.16,1,.3,1)' });
+}
+let sliding = null;
+
 const mix = (a, b, k) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - k) + parseInt(b.substr(j, 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); };
 const glowRect = (x, y, w, h, c, strength = 1) => {
@@ -72,8 +113,7 @@ function glowingDuck(x, y, scale, options, opacity = 1) {
   gl.globalAlpha = .2 * opacity;
   drawDuck(gl, x, y, scale, options);
 }
-let duck = null, card = { left: 0, top: 0, right: 0, bottom: 0 };
-new ResizeObserver(() => { card = $('card').getBoundingClientRect(); }).observe($('card'));
+let duck = null;
 
 const DUCK_FADE_MS = 200;
 /** Ducky floats beside the tower, eases to a new height when the prompt card moves, and reacts to each answer. */
@@ -353,8 +393,10 @@ async function ask() {
   if (mine !== run) return;
   if (p.done) return finish();
   total = p.total;
-  $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
+  $('num').replaceChildren(el('span', null, 'Prompt '), `${p.index + 1} of ${p.total}`);
   $('q').textContent = p.text;
+  $('card').hidden = false;
+  setCard(false);
   enter($('num'), $('q'));
   $('msg').textContent = '';
   $('a').value = '';
@@ -398,6 +440,7 @@ const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format
 async function after(result, message, name, points) {
   const mine = run;
   stopClock();
+  setCard(true);
   left = null;
   score += points;
   const timedOut = message === OUT_OF_TIME, landing = addBlock(name, points);
@@ -664,7 +707,7 @@ async function begin() {
   blocks = []; bits = []; score = 0; left = null; pan = null; cam = 0; rise = null; lift = 0; metres = shownMetres = 0; view = null;
   mood = { state: 'idle', until: 0 };
   $('title').hidden = $('start').hidden = $('end').hidden = true;
-  $('card').hidden = $('dock').hidden = false;
+  $('dock').hidden = false;
   showClimb(false);
   $('copied').textContent = '';
   lock(true);
