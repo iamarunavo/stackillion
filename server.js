@@ -18,6 +18,7 @@ const FILES = {
   '/duck.js': ['public/duck.js', 'text/javascript'],
   '/rise.js': ['public/rise.js', 'text/javascript'],
   '/motion.js': ['public/motion.js', 'text/javascript'],
+  '/scene.js': ['public/scene.js', 'text/javascript'],
   '/sound.js': ['public/sound.js', 'text/javascript'],
 };
 

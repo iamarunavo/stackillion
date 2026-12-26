@@ -46,7 +46,7 @@ button:disabled{opacity:.5;cursor:default;box-shadow:none}
 .pop{box-shadow:0 0 calc(16px*var(--glow)) var(--coral);position:fixed;transform:translate(-50%,-4px);font:700 16px var(--pix);color:var(--cream);background:var(--coral);padding:2px 8px;pointer-events:none;animation:pop .9s cubic-bezier(.16,1,.3,1) forwards}
 @keyframes pop{from{opacity:0;transform:translate(-50%,6px)}25%{opacity:1}to{opacity:0;transform:translate(-50%,-34px)}}
 @media(prefers-reduced-motion:reduce){.pop{display:none}}
-.tag{position:fixed;transform:translateY(-50%);font:700 14px var(--read);background:var(--ink);padding:3px 8px;white-space:nowrap}
+.tag{position:fixed;left:0;top:0;font:700 14px var(--read);background:var(--ink);padding:3px 8px;white-space:nowrap}
 
 /* Result screen: a dossier docked on the right so the tower stays in view. */
 #end{pointer-events:auto;right:4vw;top:50%;transform:translateY(-50%);width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#10132bf5;border:2px solid #f6ead04d;box-shadow:0 24px 60px #000a,0 0 calc(40px*var(--glow)) #3fb6a833;font-family:var(--read);scrollbar-width:thin;scrollbar-color:var(--teal) var(--deep);animation:arrive .45s cubic-bezier(.16,1,.3,1)}
