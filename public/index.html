@@ -102,7 +102,7 @@ button:disabled{opacity:.5;cursor:default;box-shadow:none}
 @media(prefers-reduced-motion:reduce){#end{animation:none}}
 @media(max-width:700px){:root{--glow:.7}}
 
-/* Sound toggle and scoring link: bottom left on wide screens; on narrow ones top right. While the prompt card fills the top of a narrow screen, the sound toggle sits just above the dock. With a phone keyboard open there is only room for the prompt and the dock, so the toggle waits for the pause. The link hides during a round, because leaving the page abandons it. */
+/* Sound toggle and scoring link: bottom left on wide screens; on narrow ones top right. During a round on a narrow screen, the sound toggle sits just above the dock, clear of the prompt card. When the view is short, as with a phone keyboard open, it hides until the pause. The link hides during a round, because leaving the page abandons it. */
 #sound,#about{position:fixed;z-index:1;left:16px;bottom:16px;width:44px;height:44px;padding:0;display:grid;place-items:center;background:var(--ink);color:var(--cream);border:2px solid var(--cream);box-shadow:0 4px 0 #0006,0 0 calc(10px*var(--glow)) #f6ead040}
 #sound svg{filter:drop-shadow(0 0 calc(4px*var(--glow)) #3fb6a8cc)}
 #sound[aria-pressed="false"]{color:var(--muted)}
