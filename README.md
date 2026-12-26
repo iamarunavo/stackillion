@@ -10,7 +10,7 @@ A daily tech trivia game where a correct answer scores more when fewer people wo
 
 Everyone gets the same seven prompts each day. The game is plain JavaScript on Node's built-in modules, with no packages to install to run it. The idea comes from [Krillion](https://www.krillion.org/).
 
-**Contents:** [How a round works](#how-a-round-works) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Scoring](#scoring) · [Prompts and the depth check](#prompts-and-the-depth-check) · [Configuration](#configuration) · [Project structure](#project-structure) · [Testing](#testing) · [Deployment](#deployment) · [Running it day to day](#running-it-day-to-day) · [Limitations](#limitations) · [Results](#results) · [Contributing](#contributing) · [License](#license)
+**Contents:** [How a round works](#how-a-round-works) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Scoring](#scoring) · [Prompts and the depth check](#prompts-and-the-depth-check) · [Configuration](#configuration) · [Project structure](#project-structure) · [Testing](#testing) · [Deployment](#deployment) · [Running it day to day](#running-it-day-to-day) · [Limitations](#limitations) · [Results](#results) · [What I learned](#what-i-learned) · [Contributing](#contributing) · [License](#license)
 
 ## How a round works
 
@@ -363,6 +363,18 @@ Measured during development:
 - **New products are rated sensibly.** Both models rated Grok as rare. A four-line list fixed that: it went from 85 points to 30, with no model call.
 
 The reasons behind the main choices are in [docs/decisions.md](docs/decisions.md).
+
+## What I learned
+
+I thought a trivia game would be a small project. There was a lot more to consider than I expected.
+
+- Plan before building. Writing a short plan for each feature, and splitting it into steps I could finish and test, made the big changes manageable. Deciding what to leave out was part of the plan too.
+- Play your own game. Every test was passing when I played a round and saw Dijkstra scored as a rare answer. The tests couldn't tell me the scoring felt wrong.
+- Measure before trusting an idea. Using Wikipedia page views for rarity sounded sensible until I checked it against 20 answers and it got 11 wrong.
+- Free services have limits, and the limits shape the design. I had to add caching, a daily budget and a second provider just to keep the judge answering.
+- Getting it online is its own job. Keys, backups, restarts and cost all needed thinking about before anyone else could play.
+
+If I started again, I would test the riskiest part first, which here was whether a model could judge answers fairly on a free plan.
 
 ## Contributing
 
