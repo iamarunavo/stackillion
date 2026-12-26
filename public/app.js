@@ -1,6 +1,7 @@
 import { drawDuck, isDecember } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
+import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
 import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
@@ -17,7 +18,7 @@ const metresText = n => `${Math.round(n).toLocaleString('en')} m`;
 let metres = 0, shownMetres = 0, lastMetres = -1;
 let W, H, S, blocks = [], bits = [], cam = 0, shake = 0, pan = null, rise = null, lift = 0, liftSpeed = 0;
 let id, date, score = 0, left = null, deadline = 0, ticking = null, busy = false, total = 7, run = 0;
-let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, view = null;
+let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, clock = 0, view = null;
 const HAT = isDecember() ? 'santa' : 'none'; // Ducky wears a Santa hat in December
 const RANK_TIER = [1, 3, 4, 5, 6]; // each rank takes the colour of the block tier with the same name
 
@@ -54,7 +55,7 @@ function dust(y, width, rare) {
   const n = rare ? 60 : 20;
   for (let i = 0; i < n; i++) {
     bits.push({
-      x: W / 2 + (Math.random() - .5) * width, y,
+      x: W / 2 + (Math.random() - .5) * width, y, born: clock,
       vx: (Math.random() - .5) * (rare ? 3 : 1.6), vy: -Math.random() * (rare ? 3 : 1),
       life: 30 + Math.random() * 30, c: rare ? COLORS[i % COLORS.length] : '#f6ead0',
     });
@@ -76,24 +77,19 @@ function pop(text) {
 
 /** A falling block: gravity, one small bounce, then it rests. */
 function fall(b) {
-  if (b.settled) return;
-  b.v += .55;
-  b.drop -= b.v;
-  if (b.drop > 0) return;
-  b.drop = 0;
-  if (!b.hit) {
-    b.hit = true;
-    b.landed();
-    pulse = performance.now();
-    b.v = -2;
-    shake = b.pts >= 70 ? 14 : 7;
-    const climb = still ? null : riseFor(b.pts, H);
-    if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
-    sound.land(b.pts);
-    dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
-    if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
-    if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
-  } else b.settled = true;
+  const { drop, hit } = still ? { drop: 0, hit: true } : dropAt((clock - b.start) / FRAME_MS);
+  b.drop = drop;
+  if (!hit || b.hit) return;
+  b.hit = true;
+  b.landed();
+  pulse = performance.now();
+  shake = b.pts >= 70 ? 14 : 7;
+  const climb = still ? null : riseFor(b.pts, H);
+  if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
+  sound.land(b.pts);
+  dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
+  if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
+  if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
 }
 
 
@@ -127,7 +123,9 @@ function packets(w, n) {
 }
 
 function draw(ms) {
-  flow += Math.min(64, ms - lastMs) * (ms - pulse < 1000 ? 3 : 1);
+  const step = Math.min(64, ms - lastMs), frames = step / FRAME_MS; // capped, so a hidden tab resumes where it stopped
+  clock += step;
+  flow += step * (ms - pulse < 1000 ? 3 : 1);
   lastMs = ms;
   const open = !$('dock').hidden;
   const dockTop = open ? $('dock').getBoundingClientRect().top : innerHeight;
@@ -137,10 +135,10 @@ function draw(ms) {
     // End of round: show the top, then travel down the whole tower.
     const k = Math.min(1, Math.max(0, (ms - pan.start - 600) / 1800));
     cam = pan.from * (1 - k * k * (3 - 2 * k));
-  } else cam += still ? follow - cam : (follow - cam) * .07;
+  } else cam = still ? follow : approach(cam, follow, .07, frames, .05);
   const wasLift = lift;
   lift = rise ? liftAt(rise, ms - rise.start) : 0;
-  liftSpeed = lift - wasLift;
+  if (frames) liftSpeed = (lift - wasLift) / frames;
   const camera = cam + lift;
 
   // Sky: dusk near the ground, space as the tower grows.
@@ -154,10 +152,11 @@ function draw(ms) {
   gl.setTransform(1, 0, 0, 1, 0, 0);
   gl.clearRect(0, 0, W, H);
   if (shake > .5) {
-    const sx = (Math.random() - .5) * shake / 2, sy = (Math.random() - .5) * shake / 2;
+    const beat = clock / FRAME_MS | 0;
+    const sx = (rnd(beat) - .5) * shake / 2, sy = (rnd(beat + .5) - .5) * shake / 2;
     g.setTransform(1, 0, 0, 1, sx, sy);
     gl.setTransform(1, 0, 0, 1, sx, sy);
-    shake *= .85;
+    shake *= .85 ** frames;
   }
   for (let n = 0; n < 90; n++) {
     const y = rnd(n + 9) * H * (.25 + up * .75);
@@ -262,7 +261,7 @@ function draw(ms) {
     b.tag.hidden = !b.hit || ty > dockTop - 8 || ty < 0 || !$('end').hidden;
     b.tag.style.left = (innerWidth < 700 ? x * S + 6 : (x + bw + 4) * S) + 'px';
     b.tag.style.top = ty + 'px';
-    if (b.hit && b.shown < b.pts) b.shown = still ? b.pts : Math.min(b.pts, b.shown + Math.max(1, b.pts / 30));
+    if (b.hit && b.shown < b.pts) b.shown = still ? b.pts : Math.min(b.pts, b.shown + Math.max(1, b.pts / 30) * frames);
     const label = b.pts ? `${b.name} +${Math.round(b.shown)}` : b.name;
     if (b.tag.textContent !== label) b.tag.textContent = label;
   }
@@ -274,14 +273,15 @@ function draw(ms) {
     shownMetres = rise.from + (metres - rise.from) * (1 - left ** 3);
   } else {
     rise = null;
-    shownMetres = still || Math.abs(metres - shownMetres) < .5 ? metres : shownMetres + (metres - shownMetres) * .12;
+    shownMetres = still ? metres : approach(shownMetres, metres, .12, frames, .5);
   }
   if (Math.round(shownMetres) !== lastMetres) hud();
 
-  bits = bits.filter(p => --p.life > 0);
+  const aged = p => (clock - p.born) / FRAME_MS;
+  if (bits.length) bits = bits.filter(p => aged(p) < p.life);
   for (const p of bits) {
-    p.x += p.vx; p.y += p.vy; p.vy += .07;
-    glowRect(p.x, p.y, 2, 2, p.c);
+    const { x, y } = dustAt(p, aged(p));
+    glowRect(x, y, 2, 2, p.c);
   }
   if (open) {
     const hx = W / 2 + (still ? 0 : Math.sin(ms / 700) * 10), hy = Math.max(14, top - 30);
@@ -357,7 +357,7 @@ function addBlock(name, pts) {
   return new Promise(landed => blocks.push({
     name, pts, tag, shown: 0, c: pts ? COLORS[blocks.length % COLORS.length] : '#666a85',
     h: pts ? 10 + Math.round(pts * .34) : 4, y: 0,
-    drop: still ? 0 : 90, v: 0, hit: false, settled: false, landed,
+    start: clock, drop: 0, hit: false, landed,
   }));
 }
 
