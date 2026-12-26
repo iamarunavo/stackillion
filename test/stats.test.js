@@ -97,3 +97,18 @@ test('the crowd line only says nobody else gave an answer when that is true', ()
   assert.equal(crowdLine({ share: 0, same: 1 }), 'Less than 1% of players said it.', '1 of 300 rounds to 0%');
   assert.equal(crowdLine({ share: 12, same: 3 }), '12% of players said it.');
 });
+
+test('both pages link a tab icon that the server sends as an SVG', async () => {
+  const app = createApp({}).listen(0);
+  try {
+    const base = `http://localhost:${app.address().port}`;
+    for (const page of ['/', '/about.html']) {
+      const icon = (await (await fetch(base + page)).text()).match(/<link rel="icon"[^>]*href="([^"]+)"/)?.[1];
+      const res = await fetch(base + icon);
+      assert.equal(res.status, 200, `${page} links ${icon}`);
+      assert.match(res.headers.get('content-type'), /^image\/svg\+xml/);
+    }
+  } finally {
+    app.close();
+  }
+});

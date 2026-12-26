@@ -13,6 +13,7 @@ const FILES = {
   '/': ['public/index.html', 'text/html'],
   '/about.html': ['public/about.html', 'text/html'],
   '/app.js': ['public/app.js', 'text/javascript'],
+  '/favicon.svg': ['public/favicon.svg', 'image/svg+xml'],
   '/stats.js': ['public/stats.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],
   '/rise.js': ['public/rise.js', 'text/javascript'],
