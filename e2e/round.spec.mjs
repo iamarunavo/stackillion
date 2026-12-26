@@ -223,16 +223,113 @@ test('a double click on Skip or Climb counts once', async ({ page }) => {
   expect(asked.count).toBe(2);
 });
 
-test('running out of time while typing pauses without climbing', async ({ page }) => {
+/** Starts a round on a prompt the stub judge can answer, with only two seconds on its clock. */
+async function startShortRound(page) {
   await page.route('**/api/next', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), remaining: 1 } });
+    const response = await route.fetch(), json = await response.json();
+    if (answerFor(json.text)) json.remaining = 2; // package prompts keep their clock, so they can be skipped
+    await route.fulfill({ response, json });
   });
-  const { asked, climb, input } = await startRound(page);
-  await input.pressSequentially('visual studio code ', { delay: 90 });
+  const guesses = [];
+  page.on('request', r => { if (r.url().endsWith('/api/answer')) guesses.push(r.postDataJSON().guess); });
+  const round = await startRound(page);
+  let text = await round.prompt.textContent();
+  for (let i = 0; !answerFor(text); i++) {
+    await page.locator('#skip').click();
+    await round.climb.click();
+    await expect(page.locator('#num')).toHaveText(`Prompt ${i + 2} of 7`);
+    text = await round.prompt.textContent();
+  }
+  return { ...round, guesses, valid: answerFor(text), asks: round.asked.count, msg: page.locator('#msg'), score: page.locator('#score') };
+}
+
+/** Holds each answer back until the clock is over; the server still gets it in time. */
+const slowAnswers = (page, reply) => page.route('**/api/answer', async route => {
+  const response = await route.fetch();
+  await new Promise(done => setTimeout(done, 3000));
+  await route.fulfill({ response, ...reply });
+});
+
+test('a valid answer left in the box is submitted when time runs out', async ({ page }) => {
+  const { climb, input, guesses, valid, score } = await startShortRound(page);
+  await input.fill(valid);
   await expect(climb).toBeFocused();
-  await expect(page.locator('#msg')).toHaveText('Out of time.');
-  expect(asked.count).toBe(1);
+  await expect(score).not.toHaveText('0 pts');
+  expect(guesses).toEqual([valid]);
+});
+
+test('a wrong answer left in the box ends the prompt after one check', async ({ page }) => {
+  const { climb, input, guesses, msg, score } = await startShortRound(page);
+  await input.fill('visual studio code');
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  await expect(score).toHaveText('0 pts');
+  expect(guesses).toEqual(['visual studio code']);
+});
+
+test('an empty box ends the prompt with no check', async ({ page }) => {
+  const { climb, guesses, msg } = await startShortRound(page);
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  expect(guesses).toEqual([]);
+});
+
+test('a rejected guess still in the box is not checked again', async ({ page }) => {
+  const { climb, input, guesses, msg } = await startShortRound(page);
+  await input.fill('visual studio code');
+  await input.press('Enter');
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  expect(guesses).toEqual(['visual studio code']);
+});
+
+test('a failed check when time runs out ends the prompt', async ({ page }) => {
+  await page.route('**/api/answer', route => route.fulfill({ status: 500, json: { error: 'boom' } }));
+  const { climb, input, guesses, valid, msg } = await startShortRound(page);
+  await input.fill(valid);
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  expect(guesses).toEqual([valid]);
+});
+
+test('a check that outlasts the clock is sent once and its accepted result scores', async ({ page }) => {
+  await slowAnswers(page);
+  const { climb, input, guesses, valid, score } = await startShortRound(page);
+  await input.fill(valid);
+  await input.press('Enter');
+  await expect(climb).toBeFocused();
+  await expect(score).not.toHaveText('0 pts');
+  expect(guesses).toEqual([valid]);
+});
+
+test('a suggestion that arrives after the clock ended is not submitted', async ({ page }) => {
+  await slowAnswers(page, { json: { correct: false, suggestion: 'another name' } });
+  const { climb, input, guesses, msg } = await startShortRound(page);
+  await input.fill('visual studio code');
+  await input.press('Enter');
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  expect(guesses).toEqual(['visual studio code']);
+});
+
+test('typing on after an answer was taken at time-up does not press Climb', async ({ page }) => {
+  await slowAnswers(page); // the result arrives while the player is still typing
+  const { asked, asks, climb, input, guesses, valid, score } = await startShortRound(page);
+  await input.fill(valid);
+  await expect.poll(() => guesses.length, { intervals: [50] }).toBe(1);
+  await input.pressSequentially(' and more words typed late, long after the clock ran out ', { delay: 90 });
+  await expect(climb).toBeFocused();
+  await expect(score).not.toHaveText('0 pts');
+  expect(asked.count).toBe(asks);
+  expect(guesses).toEqual([valid]);
+});
+
+test('running out of time while typing pauses without climbing', async ({ page }) => {
+  const { asked, asks, climb, input, msg } = await startShortRound(page);
+  await input.pressSequentially('visual studio code and more ', { delay: 90 });
+  await expect(climb).toBeFocused();
+  await expect(msg).toHaveText('Out of time.');
+  expect(asked.count).toBe(asks);
 });
 
 test('a session that expired during the pause shows the error and does not hang', async ({ page }) => {
