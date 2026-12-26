@@ -45,6 +45,7 @@ unit tests, the day check and the browser tests together.
 | --- | --- |
 | `lib/prompts.js` | Builds prompts from topics and twists, and picks seven per day |
 | `lib/judge.js` | Decides whether an answer is real and how rare it is |
+| `lib/listed.js` | Looks up the answers whose tier is set by hand |
 | `lib/llm.js` | Asks the configured model providers in order |
 | `lib/limits.js` | Request limits per visitor and the daily budget of outside calls |
 | `lib/depth.js` | Scores how many answers a prompt has |
@@ -86,6 +87,14 @@ Each round allows 14 outside calls and the server 60 a minute
 (`PER_SESSION` and `PER_MINUTE` in `lib/judge.js`). If every model is busy the player sees "Couldn't check
 that one right now". The server makes at most 300 outside calls a day (`JUDGE_DAILY_CAP`). After that, answers the cache has
 not seen get "Today's checks are used up. Come back tomorrow."
+
+### Tiers set by hand
+
+The models rate new products badly. `data/listed-answers.json` sets the tier of an answer by hand, and that tier wins over the
+judge, its cache and the answer key. When a playtest turns up another miss, add a line with the name, the tier and the topics it
+belongs to (the first column of `TOPICS` in `lib/prompts.js`). Topics matter because Cursor is a code editor but not a Git command.
+A listed answer is accepted without a model call. A prompt with a qualifier, such as "made by JetBrains", still asks the judge
+whether the answer fits. Restart the server after a change.
 
 ### Limits per visitor
 
