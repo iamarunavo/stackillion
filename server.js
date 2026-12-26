@@ -59,6 +59,17 @@ const LIMITS = {
 const OTHER_LIMIT = [['api', 120, MINUTE]];
 const SLOW_DOWN = { error: 'slow down', reason: 'Slow down a little and try again.' };
 
+/** One vetting step, then a repair of the stored days if it scored a prompt. It never rejects, so one failure can't end the timer's work. */
+export async function vetAndRepair(vetter, game) {
+  try {
+    if (await vetter.vetNext() !== 'vetted') return;
+    const swapped = game.repairDays();
+    if (swapped) console.log(`Swapped ${swapped} weak prompt(s) out of future days.`);
+  } catch (error) {
+    console.error('vetting or day repair failed:', error.message);
+  }
+}
+
 export function createApp(game, { env = process.env, limiter = createLimiter() } = {}) {
   // Behind a proxy every request comes from the proxy, so its header names the visitor; trust it only when told to.
   const proxyHeader = { '1': 'x-forwarded-for', fly: 'fly-client-ip' };
@@ -115,6 +126,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Shares the judge's daily counter, which lives in the database.
     const budget = createBudget({ db, cap: Number(process.env.JUDGE_DAILY_CAP) || DAILY_CAP });
     const vetter = createVetter({ db, llm, budget, pool: buildPool() });
-    setInterval(() => vetter.vetNext().catch(error => console.error('vetting failed:', error.message)), 60_000).unref();
+    setInterval(() => vetAndRepair(vetter, game), 60_000).unref();
   }
 }
