@@ -127,7 +127,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   restorePending(dbPath);
   const db = openDb(dbPath);
   const game = createGame({ db });
-  repair(game); // a prompt banned in this release leaves the days already picked
+  repair(game); // a prompt banned in this release must go from days already picked
   const port = Number(process.env.PORT) || 3000;
   createApp(game).listen(port, () => console.log(`Stackillion on http://localhost:${port}`));
   const llm = createLlm({ env: process.env, timeoutMs: 30_000 });
