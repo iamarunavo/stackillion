@@ -118,7 +118,7 @@ An accepted answer always scores one of six values:
 | 85 | Legacy code | 4: known mainly to enthusiasts |
 | 100 | 1 in a stackillion | 5: known mostly to specialists |
 
-Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). An answer has one tier per topic, so it is rated the same on every prompt of that topic. If its prompts were rated differently, the most common tier counts. The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later judge rating does not change an answer's tier. A rating by both models or a hand correction does, from the next day.
+Points come from the rarity rating alone, given as a tier from 1 (common) to 5 (rare). An answer has one tier per topic, so it is rated the same on every prompt of that topic. If its prompts were rated differently, the most common tier counts. The first time an answer is accepted on a day, its points are saved, and everyone who gives it that day gets the same number. A later judge rating does not change an answer's tier. A rating by both models or a hand correction does, but points already saved today stay.
 
 This diagram shows where the points come from. A rating by two models wins over the judge's rating of the answer.
 
@@ -218,6 +218,7 @@ Fixed limits: each address may start 10 rounds a minute, and send 20 answers a m
 | `public/day.js` | The game day in New York, used by the page and the server |
 | `data/` | Hand-written prompts, tiers set by hand and banned prompts |
 | `test/`, `e2e/` | Unit tests and browser tests |
+| `.github/workflows/ci.yml` | The checks on every pull request, and the deploy |
 | `docs/` | [Design decisions](docs/decisions.md) and images |
 
 ## Testing
@@ -229,6 +230,8 @@ Fixed limits: each address may start 10 rounds a minute, and send 20 answers a m
 
 The browser tests use the Chrome installed on your machine. They save screenshots and a report in `.verify/`, which Git ignores.
 
+GitHub Actions runs both on every pull request. It also builds the Docker image and checks that it starts. A change can reach `main` only when all of these pass.
+
 The other `npm` commands use maintenance scripts that are not part of this repository.
 
 ## Deployment
@@ -237,7 +240,7 @@ The live game runs on [Fly.io](https://fly.io) as one always-on machine with 256
 
 [`fly.toml`](fly.toml) and the [`Dockerfile`](Dockerfile) hold the setup. The provider settings (`JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `GEMINI_API_KEY` and, if used, `GEMINI_MODEL`) are stored as Fly secrets.
 
-Merging to `main` deploys the game once the tests pass. The deploy is skipped if only docs or tests changed since the live version. It uses a Fly deploy token stored as the GitHub secret `FLY_API_TOKEN`.
+Merging to `main` runs the same checks again, then deploys the game if they pass. The deploy is skipped if only docs or tests changed since the live version. It uses a Fly deploy token stored as the GitHub secret `FLY_API_TOKEN`.
 
 To deploy by hand:
 
@@ -284,9 +287,10 @@ The server swaps out failed and banned prompts by itself when it starts and afte
 
 Measured during development:
 
-- **Rarity from Wikipedia page views did not work.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them as too rare. They were removed.
+- **Rarity from Wikipedia page views did not work.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them as too rare. They no longer affect scores.
 - **The pass rule for prompts was set from data.** I labelled 36 checked prompts as broad or narrow, then changed the rule so that 22 of 37 pass, up from 9. Every prompt labelled narrow still fails.
 - **The prompt checker stopped wasting quota.** With one provider out of quota, it had spent 82 calls to get 2 scores. It now counts only calls that were answered and pauses after a miss.
+- **An answer is now rated the same across a topic.** Of 16 answers rated on several prompts of one topic, 10 had different tiers. Now none do.
 - **New products are rated sensibly.** Both models rated Grok as rare. A four-line list fixed that: it went from 85 points to 30, with no model call.
 
 The reasons behind the main choices are in [docs/decisions.md](docs/decisions.md).
@@ -301,6 +305,7 @@ I thought a trivia game would be a small project. There was a lot more to consid
 - Measure before trusting an idea. Using Wikipedia page views for rarity sounded sensible until I checked it against 20 answers and it got 11 wrong.
 - Free services have limits, and the limits shape the design. I had to add caching, a daily budget and a second provider just to keep the judge answering.
 - Getting it online is its own job. Keys, backups, restarts and cost all needed thinking about before anyone else could play.
+- I learned the basics of DevOps with GitHub Actions. I used to deploy by hand. Now every pull request runs the tests, plays the game in a browser and builds the Docker image, and merging deploys the game only if all of that passes.
 
 If I started again, I would test the riskiest part first, which here was whether a model could judge answers fairly on a free plan.
 
