@@ -29,7 +29,7 @@ To use the real judge, add keys to `.env` as shown in the [quick start](README.m
 
 ## Tests
 
-Run `npm run verify` before you open a pull request. It runs the unit tests, the year-long day check and the browser tests. If you change the page, look at the screenshots it leaves in `.verify/`.
+Run `npm test` and `npm run test:e2e` before you open a pull request. They run the unit tests and the browser tests. If you change the page, look at the screenshots it leaves in `.verify/`.
 
 For a bug, write a test that fails first, then fix it. Unit tests must not use the network: pass a fake `fetcher` or `judge`, as the existing tests do.
 
@@ -61,12 +61,9 @@ Then check it:
 
 ```bash
 npm test
-npm run check
-npm run preview-days -- --reroll   # rebuild your local days after today
-npm run preview-days -- --vet 5    # score 5 prompts; needs both providers and uses quota
 ```
 
-Days that are already saved do not change until a reroll.
+Days that are already saved do not change.
 
 ## Adding or removing a prompt
 
@@ -82,7 +79,7 @@ Hand-written prompts are in [`data/prompts.json`](data/prompts.json), one per li
 - `casual`: `true` if a non-programmer can answer it.
 - `text`: starts with "Name " and is unique. Write it so that nobody can argue about what fits.
 
-The last line has no comma. A model has to judge these prompts, so try a right and a wrong answer in `judge-check` (see below).
+The last line has no comma. A model has to judge these prompts, so try a right and a wrong answer in the game.
 
 To remove a prompt, delete its line. To keep any prompt out of new days, including a generated one, add its id to [`data/banned-prompts.json`](data/banned-prompts.json):
 
@@ -90,27 +87,24 @@ To remove a prompt, delete its line. To keep any prompt out of new days, includi
 ["hardware:any", "web:browser"]
 ```
 
-A saved day holds its own copy of each prompt. The server swaps banned prompts out of days after today when it next starts, so a deploy applies a ban. A deleted prompt that is not banned stays in saved days until a reroll.
+A saved day holds its own copy of each prompt. The server swaps banned prompts out of days after today when it next starts, so a deploy applies a ban. A deleted prompt that is not banned stays in saved days.
 
 Check the result:
 
 ```bash
 npm test
-npm run check
-npm run judge-check -- <guesses>   # only your new cases; uses quota
 ```
 
 ## Correcting a rating
 
-1. Run `node scripts/review-tiers.mjs`. It lists answers on today's and later days that the two models rated two or more tiers apart. It reads `DB_PATH`, or `stackillion.db`, and changes nothing. On Fly, use `fly ssh console -C "node /app/scripts/review-tiers.mjs"`.
-2. Add a line to [`data/listed-answers.json`](data/listed-answers.json) with the name, the tier (1 to 5) and the topic ids:
+1. Add a line to [`data/listed-answers.json`](data/listed-answers.json) with the name, the tier (1 to 5) and the topic ids:
 
    ```json
    { "name": "Grok", "tier": 2, "topics": ["ai", "app"] }
    ```
 
    Tiers 1 to 5 score 10, 30, 60, 85 and 100 points. On a prompt with no qualifier, or with only a letter or spelling rule, a listed name is accepted without asking the judge. List only names that belong to the topic.
-3. Run `npm test`, `npm run check` and `npm run judge-check -- <name>`, then restart or deploy.
+2. Run `npm test`, then restart the server or deploy.
 
 Points already given today do not change. The correction counts from the next day.
 
@@ -118,13 +112,9 @@ Points already given today do not change. The correction counts from the next da
 
 The judge's instructions are in `SYSTEM` in [`lib/judge.js`](lib/judge.js).
 
-1. Add a case to `CASES` in [`scripts/judge-check.mjs`](scripts/judge-check.mjs) that shows the problem.
-2. Run only that case, by naming the guess: `npm run judge-check -- Figma`.
-3. Make the change, then run the full set with `npm run judge-check`.
+Try answers that should be accepted and answers that should not. A free tier may allow only about 100 requests a day per model.
 
-The full set makes about 80 model calls. They use the same provider quota as a running game but are not counted in `JUDGE_DAILY_CAP`. A free tier may allow only about 100 requests a day per model, so run the full set once, near the end.
-
-Verdicts are saved for good. After a change, clear your local ones with `node scripts/judge-cache.mjs clear`, or only the matching ones with `node scripts/judge-cache.mjs clear figma`.
+Verdicts are saved for good, so use a new database file (`DB_PATH`) to see a change apply to an answer you have already tried.
 
 If the judge accepts an answer but gets its rarity wrong, [correct the rating](#correcting-a-rating) instead.
 

@@ -1,5 +1,4 @@
 // Every game sound, made in code with Web Audio: the machine sounds, column B, of the throwaway sound board.
-// To hear the board: git show b1cbe0e:public/sound-board.prototype.html (branch chore/sound-board-prototype).
 import { rarity } from './stats.js';
 
 export const SOUND_KEY = 'stackillion.sound';

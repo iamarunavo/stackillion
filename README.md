@@ -223,12 +223,11 @@ Fixed limits: each address may start 10 rounds a minute, and send 20 answers a m
 | Command | What it does |
 | --- | --- |
 | `npm test` | Unit tests. No network or keys needed |
-| `npm run check` | Generates 365 days and fails if a prompt repeats within 30 days or a day breaks the mix |
 | `npm run test:e2e` | Plays full rounds in Chrome at desktop size, at phone size and with reduced motion, using a fake judge. Run `npm ci` first |
-| `npm run verify` | All three of the above |
-| `npm run judge-check` | Sends about 80 known answers to the real judge and lists the ones it gets wrong. Uses your API quota |
 
 The browser tests use the Chrome installed on your machine. They save screenshots and a report in `.verify/`, which Git ignores.
+
+The other `npm` commands use maintenance scripts that are not part of this repository.
 
 ## Deployment
 
@@ -239,6 +238,8 @@ The live game runs on [Fly.io](https://fly.io) as one always-on machine with 256
 ```bash
 fly deploy --ha=false
 ```
+
+The `Dockerfile` also copies a `scripts/` folder that is not part of this repository. To deploy from a fresh clone, remove that line first.
 
 `--ha=false` keeps it to one machine, which the single SQLite file needs. Do not run `fly launch`: it can rewrite `fly.toml` so that the machine stops when idle.
 
@@ -259,12 +260,8 @@ At start-up the server runs SQLite's `quick_check` on the upload. If it passes, 
 | --- | --- |
 | Deploy the checked-out code | `fly deploy --ha=false` |
 | Read the logs | `fly logs` |
-| See the next 14 days and their check results | `fly ssh console -C "node /app/scripts/preview-days.mjs"` |
-| Replace every day after today | `fly ssh console -C "node /app/scripts/preview-days.mjs --reroll"` |
-| List answers the two models rated far apart | `fly ssh console -C "node /app/scripts/review-tiers.mjs"` |
-| Count the rows in each table | `fly ssh console -C "node /app/scripts/db-counts.mjs /data/stackillion.db"` |
 
-The server swaps out failed and banned prompts by itself when it starts and after each check. Reroll after changing topics or prompts. Today's prompts never change. For a local database, use `npm run preview-days` and `npm run preview-days -- --reroll`.
+The server swaps out failed and banned prompts by itself when it starts and after each check. Today's prompts never change.
 
 ## Limitations
 

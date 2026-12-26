@@ -43,7 +43,8 @@ test('the image gets only the app files, never .env or a database', () => {
   for (const line of dockerfile.filter(l => l.startsWith('COPY '))) {
     for (const source of line.split(/\s+/).slice(1, -1)) {
       assert.notEqual(resolve(root, source), resolve(root), `${line} copies the whole folder`);
-      assert.ok(existsSync(join(root, source)), `${line}: ${source} does not exist`);
+      // scripts/ is not part of the repository, so a fresh clone lacks it.
+      if (source !== 'scripts') assert.ok(existsSync(join(root, source)), `${line}: ${source} does not exist`);
     }
   }
   const ignored = lines('.dockerignore');

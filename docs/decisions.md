@@ -32,7 +32,7 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **Outside measures of rarity are not used.** Word frequency from `wordfreq` disagreed with our tiers on 29% of pairs over 258 answers. Stack Overflow tag counts disagreed on about 1 in 6 pairs of programming languages. Google Trends has an apply-only alpha API, and low search volumes show as 0 or as noise.
 
-**Doubtful ratings are checked by hand.** `scripts/review-tiers.mjs` lists answers that the two models rated two or more tiers apart. Corrections go in `data/listed-answers.json`.
+**Doubtful ratings are checked by hand.** A maintenance script lists answers that the two models rated two or more tiers apart. Corrections go in `data/listed-answers.json`.
 
 ## Prompts
 
