@@ -133,7 +133,7 @@ test('the round waits after a prompt, with no clock, until Climb is clicked', as
   expect(await page.locator('#dock').boundingBox(), 'the dock must not move or resize').toEqual(dockBefore);
   expect((await climb.boundingBox()).height).toBeGreaterThanOrEqual(44);
 
-  await page.waitForTimeout(3500); // the old automatic move came after 2.2 s
+  await page.waitForTimeout(3500); // long enough that any automatic move would have happened
   await expect(prompt).toHaveText(text);
   await expect(page.locator('#msg')).toHaveText('Skipped.');
   await expect(climb).toBeVisible();
@@ -212,6 +212,19 @@ test('a session that expired during the pause shows the error and does not hang'
   await page.unroute('**/api/next');
   await climb.click(); // a passing fault can be retried
   await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
+});
+
+test('misses in a row share one label', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#start').click();
+  for (let i = 0; i < 2; i++) {
+    await expect(page.locator('#skip')).toBeEnabled();
+    await page.locator('#skip').click();
+    await expect(page.locator('#climb')).toBeVisible({ timeout: 8000 });
+    if (i === 0) await expect(page.locator('.tag:visible')).toHaveText(['missed']);
+    if (i === 0) await page.locator('#climb').click();
+  }
+  await expect(page.locator('.tag:visible')).toHaveText(['missed ×2']);
 });
 
 test('bright parts of the scene are drawn into the glow layer', async ({ page }) => {

@@ -77,7 +77,7 @@ test('the browser helper files are served', async () => {
   const app = createApp(game).listen(0);
   try {
     const base = `http://localhost:${app.address().port}`;
-    for (const file of ['/stats.js', '/duck.js', '/rise.js']) {
+    for (const file of ['/stats.js', '/duck.js', '/rise.js', '/motion.js', '/scene.js']) {
       const res = await fetch(base + file);
       assert.equal(res.status, 200, file);
       assert.match(res.headers.get('content-type'), /javascript/);

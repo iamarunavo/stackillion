@@ -1,10 +1,15 @@
-import { drawDuck, isDecember } from './duck.js';
+import { cranePlace, drawDuck, HEIGHT as DUCK_H, isDecember, LEG, WIDTH as DUCK_W } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine } from './stats.js';
 import { riseFor, liftAt } from './rise.js';
+import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
+import { rnd, createScene } from './scene.js';
 import { createSound } from './sound.js';
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
-const gv = $('glow'), gl = gv.getContext('2d');
+// The scene paints its lights on `gl`, and `bloom` shows them blurred. Blurring the small canvas costs about half as much
+// as the CSS blur of the whole screen, which stays for browsers without canvas filters (Safari).
+const bloom = $('glow').getContext('2d'), smallBlur = 'filter' in bloom;
+const gl = smallBlur ? document.createElement('canvas').getContext('2d') : bloom;
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sound = createSound();
 const COLORS = ['#e8685a', '#3fb6a8', '#f2b84b', '#8e7cc3', '#5b8fd9', '#e58fb0', '#7fbf6a'];
@@ -15,9 +20,9 @@ const TIERS = ['Miss', 'Boilerplate', 'Too clever', 'Stack Overflow', 'Side proj
 const METRES_PER_POINT = 10; // Krillion's depth column is also 10 m a point
 const metresText = n => `${Math.round(n).toLocaleString('en')} m`;
 let metres = 0, shownMetres = 0, lastMetres = -1;
-let W, H, S, blocks = [], bits = [], cam = 0, shake = 0, pan = null, rise = null, lift = 0, liftSpeed = 0;
+let W, H, S, wide, scene, dockTop = 0, blocks = [], bits = [], cam = 0, shake = 0, pan = null, rise = null, lift = 0, liftSpeed = 0;
 let id, date, score = 0, left = null, deadline = 0, ticking = null, busy = false, total = 7, run = 0;
-let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, view = null;
+let stackNumber = 1, mood = { state: 'idle', until: 0 }, pulse = -1e9, flow = 0, lastMs = 0, clock = 0, view = null;
 const HAT = isDecember() ? 'santa' : 'none'; // Ducky wears a Santa hat in December
 const RANK_TIER = [1, 3, 4, 5, 6]; // each rank takes the colour of the block tier with the same name
 
@@ -25,13 +30,22 @@ function size() {
   S = innerWidth < 700 ? 3 : 4;
   W = cv.width = Math.ceil(innerWidth / S);
   H = cv.height = Math.ceil(innerHeight / S);
-  gv.width = W;
-  gv.height = H;
+  for (const c of [gl.canvas, bloom.canvas]) { c.width = W; c.height = H; }
+  if (smallBlur) {
+    const glow = getComputedStyle(document.documentElement).getPropertyValue('--glow');
+    bloom.filter = `blur(${5 * glow / S}px) brightness(1.3) saturate(1.3)`;
+    bloom.canvas.style.filter = 'none';
+  }
+  g.imageSmoothingEnabled = gl.imageSmoothingEnabled = false; // resizing a canvas resets this
+  wide = innerWidth >= 700;
+  scene = createScene(W, H, still);
+  dockTop = $('dock').getBoundingClientRect().top;
 }
 addEventListener('resize', size);
 size();
+// Measured only when the dock appears or changes height, because reading it in draw() forces a layout every frame.
+new ResizeObserver(() => { dockTop = $('dock').getBoundingClientRect().top; }).observe($('dock'));
 
-const rnd = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
 const mix = (a, b, k) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - k) + parseInt(b.substr(j, 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); };
 const glowRect = (x, y, w, h, c, strength = 1) => {
@@ -41,10 +55,34 @@ const glowRect = (x, y, w, h, c, strength = 1) => {
   const grow = w <= 3 && h <= 3 ? 1 : 0;
   gl.fillRect((x | 0) - grow, (y | 0) - grow, (w | 0) + 2 * grow, (h | 0) + 2 * grow);
 };
+const copyLayer = (l, x, y) => {
+  g.drawImage(l.pic.canvas, x, y);
+  gl.globalAlpha = 1;
+  gl.drawImage(l.glow.canvas, x, y);
+};
 function glowingDuck(x, y, scale, options) {
   drawDuck(g, x, y, scale, options);
+  // Take the city lights behind Ducky out of the glow, or they shine through the body.
+  gl.globalAlpha = 1;
+  gl.globalCompositeOperation = 'destination-out';
+  drawDuck(gl, x, y, scale, options);
+  gl.globalCompositeOperation = 'source-over';
   gl.globalAlpha = .2;
   drawDuck(gl, x, y, scale, options);
+}
+// The crane carries Ducky above the tower and swings aside while an answer is handled, so the block has a clear drop.
+let crane = null, card = { right: 0, bottom: 0 };
+new ResizeObserver(() => { card = $('card').getBoundingClientRect(); }).observe($('card'));
+
+function moveCrane(ms, top, bw) {
+  const dt = crane ? ms - crane.ms : 1e9;
+  const ease = (from, to, tau) => still || !crane ? to : from + (to - from) * (1 - Math.exp(-dt / tau));
+  const aside = ease(crane?.aside, busy ? 1 : 0, busy ? 40 : 220);
+  const place = cranePlace({
+    width: W, top, blockWidth: bw, aside, sway: still ? 0 : Math.sin(ms / 700) * 10,
+    card: { right: card.right / S, bottom: card.bottom / S },
+  });
+  crane = { ms, aside, x: place.x, y: ease(crane?.y, place.y, 90) };
 }
 const towerH = () => blocks.reduce((s, b) => s + b.h, 0);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -54,7 +92,7 @@ function dust(y, width, rare) {
   const n = rare ? 60 : 20;
   for (let i = 0; i < n; i++) {
     bits.push({
-      x: W / 2 + (Math.random() - .5) * width, y,
+      x: W / 2 + (Math.random() - .5) * width, y, born: clock,
       vx: (Math.random() - .5) * (rare ? 3 : 1.6), vy: -Math.random() * (rare ? 3 : 1),
       life: 30 + Math.random() * 30, c: rare ? COLORS[i % COLORS.length] : '#f6ead0',
     });
@@ -76,149 +114,113 @@ function pop(text) {
 
 /** A falling block: gravity, one small bounce, then it rests. */
 function fall(b) {
-  if (b.settled) return;
-  b.v += .55;
-  b.drop -= b.v;
-  if (b.drop > 0) return;
-  b.drop = 0;
-  if (!b.hit) {
-    b.hit = true;
-    b.landed();
-    pulse = performance.now();
-    b.v = -2;
-    shake = b.pts >= 70 ? 14 : 7;
-    const climb = still ? null : riseFor(b.pts, H);
-    if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
-    sound.land(b.pts);
-    dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
-    if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
-    if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
-  } else b.settled = true;
+  const { drop, hit } = still ? { drop: 0, hit: true } : dropAt((clock - b.start) / FRAME_MS);
+  b.drop = drop;
+  if (!hit || b.hit) return;
+  b.hit = true;
+  b.landed();
+  pulse = performance.now();
+  shake = b.pts >= 70 ? 14 : 7;
+  const climb = still ? null : riseFor(b.pts, H);
+  if (climb) rise = { ...climb, start: performance.now(), from: shownMetres };
+  sound.land(b.pts);
+  dust(b.y + b.h, Math.min(64, W * .42), b.pts >= 70);
+  if (b.pts) pop(`+${(b.pts * METRES_PER_POINT).toLocaleString('en')} m`);
+  if (b.pts >= 70) { $('flash').classList.remove('flash'); void $('flash').offsetWidth; $('flash').classList.add('flash'); }
 }
 
 
-// 3x5 pixel digits for the drifting binary "clouds".
-const DIGIT = ['111101101101111', '010110010010111'];
-function bit(x, y, d, c) {
-  for (let i = 0; i < 15; i++) if (DIGIT[d][i] === '1') R(x + (i % 3), y + (i / 3 | 0), 1, 1, c);
-}
-const LED = ['#3fb6a8', '#7fbf6a', '#6fd8e8', '#f2b84b'];
-
-// Wires are L-shaped: `len` across, then `jog` down. The static wire and its data packets share this geometry.
-const skyWire = (n, cy) => ({ x: rnd(n + 61) * W * .6, y: cy + n * 11, len: 24 + rnd(n + 62) * W * .4, jog: (rnd(n + 63) * 14 | 0) + 4 });
-const groundWire = (n, gy) => ({ x: rnd(n + 70) * W, y: gy + 7 + rnd(n + 80) * 30, len: 10 + rnd(n + 90) * 26, jog: 3 + (rnd(n + 95) * 8 | 0) });
-const SPARK = ['#6fd8e8', '#6fd8e8', '#6fd8e8', '#f2b84b', '#e8685a'];
 const TAIL = ['ff', 'cc', '99', '66', '44', '22'];
 
-/** One or two glowing packets travelling along a wire, each with a fading tail. */
-function packets(w, n) {
+/** The glowing packets travelling along a wire, each with a fading tail. `top` is where the wire's group starts. */
+function packets(w, top) {
   if (still) return;
-  const length = w.len + w.jog;
-  for (let k = 0; k < 1 + (rnd(n + 5) > .55); k++) {
-    const u = (flow / (2200 + rnd(n * 3 + k) * 2600) + rnd(n * 7 + k + 11)) % 1;
-    const head = u * (length + 8), colour = SPARK[rnd(n * 13 + k) * SPARK.length | 0];
+  const length = w.len + w.jog, wy = top + w.y;
+  if (wy > H) return;
+  for (const { period, phase, colour } of w.packets) {
+    const head = (flow / period + phase) % 1 * (length + 8);
     for (let i = 0; i < TAIL.length; i++) {
       const d = head - i;
       if (d < 0 || d > length) continue;
-      const x = d <= w.len ? w.x + d : w.x + w.len, y = d <= w.len ? w.y : w.y + (d - w.len);
+      const x = d <= w.len ? w.x + d : w.x + w.len, y = d <= w.len ? wy : wy + (d - w.len);
       glowRect(x, y, i ? 1 : 2, i ? 1 : 2, colour + TAIL[i]);
     }
   }
 }
 
+const DUSK = [['#2b2a5c', '#05061a'], ['#8a5a8c', '#10133a'], ['#e8907a', '#232a66'], ['#f7c98b', '#4a4f8f']];
+let bands = [], bandsUp = -1;
+/** The 16 sky colours, from dusk near the ground (0) to space (1). */
+function skyBands(up) {
+  if (up === bandsUp) return bands;
+  bandsUp = up;
+  return bands = Array.from({ length: 16 }, (_, n) => {
+    const p = n / 15 * 3, j = Math.min(2, p | 0);
+    return mix(mix(DUSK[j][0], DUSK[j + 1][0], p - j), mix(DUSK[j][1], DUSK[j + 1][1], p - j), up);
+  });
+}
+
 function draw(ms) {
-  flow += Math.min(64, ms - lastMs) * (ms - pulse < 1000 ? 3 : 1);
+  const step = Math.min(64, ms - lastMs), frames = step / FRAME_MS; // capped, so a hidden tab resumes where it stopped
+  clock += step;
+  flow += step * (ms - pulse < 1000 ? 3 : 1);
   lastMs = ms;
   const open = !$('dock').hidden;
-  const dockTop = open ? $('dock').getBoundingClientRect().top : innerHeight;
   const ground = open ? Math.ceil(dockTop / S) - 8 : H - Math.max(34, H * .2 | 0);
   const follow = Math.max(0, towerH() - (ground - H * .36));
   if (pan) {
     // End of round: show the top, then travel down the whole tower.
     const k = Math.min(1, Math.max(0, (ms - pan.start - 600) / 1800));
     cam = pan.from * (1 - k * k * (3 - 2 * k));
-  } else cam += still ? follow - cam : (follow - cam) * .07;
+  } else cam = still ? follow : approach(cam, follow, .07, frames, .05);
   const wasLift = lift;
   lift = rise ? liftAt(rise, ms - rise.start) : 0;
-  liftSpeed = lift - wasLift;
+  if (frames) liftSpeed = (lift - wasLift) / frames;
   const camera = cam + lift;
 
-  // Sky: dusk near the ground, space as the tower grows.
-  const up = Math.min(1, camera / Math.max(90, H * .55));
-  const stops = [['#2b2a5c', '#05061a'], ['#8a5a8c', '#10133a'], ['#e8907a', '#232a66'], ['#f7c98b', '#4a4f8f']];
+  const up = Math.round(Math.min(1, camera / Math.max(90, H * .55)) * 256) / 256; // steps too fine to see, so the sky repaints less
   g.setTransform(1, 0, 0, 1, 0, 0);
-  for (let n = 0; n < 16; n++) {
-    const p = n / 15 * 3, j = Math.min(2, p | 0);
-    R(0, n * H / 16, W, H / 16 + 1, mix(mix(stops[j][0], stops[j + 1][0], p - j), mix(stops[j][1], stops[j + 1][1], p - j), up));
-  }
+  skyBands(up).forEach((c, n) => R(0, n * H / 16, W, H / 16 + 1, c));
   gl.setTransform(1, 0, 0, 1, 0, 0);
   gl.clearRect(0, 0, W, H);
   if (shake > .5) {
-    const sx = (Math.random() - .5) * shake / 2, sy = (Math.random() - .5) * shake / 2;
+    const beat = clock / FRAME_MS | 0;
+    const sx = (rnd(beat) - .5) * shake / 2, sy = (rnd(beat + .5) - .5) * shake / 2;
     g.setTransform(1, 0, 0, 1, sx, sy);
     gl.setTransform(1, 0, 0, 1, sx, sy);
-    shake *= .85;
+    shake *= .85 ** frames;
   }
-  for (let n = 0; n < 90; n++) {
-    const y = rnd(n + 9) * H * (.25 + up * .75);
-    if (rnd(n + 3) < .2 + up) glowRect(rnd(n) * W, y, 1, 1, '#fff8e0', .8);
-  }
+  copyLayer(scene.stars(up), 0, 0);
   // Circuit-board grid replaces the moon: it fades in as the tower climbs into space.
   if (up > .05) {
     g.globalAlpha = .35 * up;
     const cy = ground - H * .5 + camera * .35;
-    for (let n = 0; n < 7; n++) {
-      const { x: x0, y, len, jog } = skyWire(n, cy);
+    for (const { x: x0, y: wy, len, jog } of scene.skyWires) {
+      const y = cy + wy;
       glowRect(x0, y, len, 1, '#3fb6a8', .8);
       glowRect(x0 + len, y, 1, jog, '#3fb6a8', .8);
       glowRect(x0 + len - 1, y + jog, 3, 3, '#6fd8e8', .8);
       glowRect(x0 - 2, y - 1, 3, 3, '#6fd8e8', .8);
     }
     g.globalAlpha = Math.min(1, up * 1.6);
-    for (let n = 0; n < 7; n++) if (rnd(n + 77) < .35 + up * .65) packets(skyWire(n, cy), n);
+    for (const w of scene.skyWires) if (w.from < .35 + up * .65) packets(w, cy);
     g.globalAlpha = 1;
   }
   // Binary clouds: rows of drifting 0s and 1s.
-  for (let n = 0; n < 5; n++) {
-    const x0 = (rnd(n + 40) * W + (still ? 0 : ms / (260 + n * 70))) % (W + 60) - 30;
-    const y = (rnd(n + 50) * H * 1.6 + camera * .6) % (H * 1.2) - 20;
-    for (let k = 0; k < 6; k++) bit(x0 + k * 5, y, rnd(n * 9 + k) < .5 ? 0 : 1, '#ffffff44');
+  for (const c of scene.clouds) {
+    const x = (c.x + (still ? 0 : ms / c.msPerPixel)) % (W + 60) - 30;
+    g.drawImage(c.picture, x | 0, (c.y + camera * .6) % (H * 1.2) - 20 | 0);
   }
   // Server-rack towers, far then near. LEDs blink; static under reduced motion.
-  [['#3b3566', .55, 14, 30], ['#1f2150', .8, 10, 22]].forEach(([c, par, w, h], layer) => {
-    for (let x = 0, n = 0; x < W; x += w + 1, n++) {
-      const bh = h + rnd(n + layer * 99) * h * 1.4, y = ground - bh + camera * par;
-      R(x, y, w, bh + 4, c);
-      for (let ry = y + 4; ry < y + bh; ry += 4) R(x + 1, ry, w - 2, 1, '#00000040');
-      for (let ry = y + 3, k = 0; ry < y + bh - 3; ry += 4, k++) {
-        const r = rnd(n * 31 + k * 7 + layer * 5);
-        const on = still ? r < .7 : r < .45 || Math.sin(ms / (900 + r * 2600) + r * 40) > -.25;
-        if (r < .8) (on ? glowRect : R)(x + 2, ry, 2, 2, on ? LED[(r * 40 | 0) % 4] : '#00000066');
-        if (r > .3 && w > 10) R(x + w - 5, ry, 3, 1, on ? '#ffffff33' : '#ffffff14');
-      }
-      const roof = rnd(n + 7 + layer * 50);
-      if (roof > .78) { // cell mast with a red beacon
-        R(x + w / 2, y - 9, 1, 9, '#5a5a8a');
-        if (still || Math.sin(ms / 900 + n) > 0) glowRect(x + w / 2 - 1, y - 11, 3, 2, '#e8685a');
-      } else if (roof < .18) { // satellite dish
-        R(x + 2, y - 4, 6, 1, '#8a8ab5');
-        R(x + 3, y - 3, 4, 1, '#8a8ab5');
-        R(x + 5, y - 2, 1, 2, '#5a5a8a');
-      }
-    }
-  });
-  const gy = ground + camera;
+  for (const row of scene.racks) copyLayer(row.blink(ms), 0, Math.round(ground + camera * row.par) - row.base);
+  const gy = ground + camera, gy0 = gy | 0;
   R(-8, gy, W + 16, H, '#1d2140');
   glowRect(-8, gy, W + 16, 3, '#3fb6a8', .8);
   // PCB traces with solder pads in the ground.
-  for (let n = 0; n < 24; n++) {
-    const { x: px, y: py, len, jog } = groundWire(n, gy);
-    R(px, py, len, 1, '#2d5a73');
-    R(px + len, py, 1, jog, '#2d5a73');
-    glowRect(px + len - 1, py + jog, 3, 3, '#3fb6a8aa');
-    R(px - 1, py - 1, 3, 3, '#3fb6a855');
+  if (gy < H) {
+    copyLayer(scene.traces, 0, gy0);
+    for (const w of scene.groundWires) packets(w, gy0);
   }
-  for (let n = 0; n < 24; n++) packets(groundWire(n, gy), n + 100);
   // A landing sends a pulse outward along the ground.
   const age = ms - pulse;
   if (!still && age < 1300) {
@@ -226,9 +228,8 @@ function draw(ms) {
     g.globalAlpha = 1 - age / 1300;
     glowRect(W / 2 + reach - 5, gy, 10, 3, '#d9fbff');
     glowRect(W / 2 - reach - 5, gy, 10, 3, '#d9fbff');
-    for (let n = 0; n < 24; n++) {
-      const w = groundWire(n, gy);
-      if (Math.abs(Math.abs(w.x + w.len / 2 - W / 2) - reach) < 14) { glowRect(w.x, w.y, w.len, 1, '#aef3ff'); glowRect(w.x + w.len - 1, w.y + w.jog, 3, 3, '#ffffff'); }
+    for (const w of scene.groundWires) {
+      if (Math.abs(Math.abs(w.x + w.len / 2 - W / 2) - reach) < 14) { glowRect(w.x, gy0 + w.y, w.len, 1, '#aef3ff'); glowRect(w.x + w.len - 1, gy0 + w.y + w.jog, 3, 3, '#ffffff'); }
     }
     g.globalAlpha = 1;
   }
@@ -244,9 +245,12 @@ function draw(ms) {
 
   const bw = Math.min(64, W * .42 | 0), x = (W - bw) / 2 | 0;
   glowRect(x - 8, gy - 4, bw + 16, 4, '#f6ead0', .4);
-  if (!$('title').hidden) glowingDuck(W / 2 - 16, gy - 4 - 28, 2, { hat: HAT, ms, still });
-  let top = gy - 4;
-  for (const b of blocks) {
+  if (!$('title').hidden) {
+    const scale = H < 190 ? 1 : 2; // short windows have no room for the big one under the title
+    glowingDuck((W - DUCK_W * scale) / 2, gy - 4 - DUCK_H * scale, scale, { hat: HAT, ms, still });
+  }
+  let top = gy - 4, misses = 0;
+  for (const [i, b] of blocks.entries()) {
     top -= b.h;
     b.y = top;
     fall(b);
@@ -257,14 +261,18 @@ function draw(ms) {
     (b.pts ? glowRect : R)(x, y, bw, 2, '#ffffff66', .8);
     R(x + bw - 6, y, 6, b.h - 1, '#00000033');
     for (let rx = x + 6; rx < x + bw - 10; rx += 7) R(rx, y + 4, 2, Math.max(0, b.h - 9), '#00000026');
-    // Labels are HTML so long package names stay readable.
-    const ty = (y + b.h / 2) * S;
-    b.tag.hidden = !b.hit || ty > dockTop - 8 || ty < 0 || !$('end').hidden;
-    b.tag.style.left = (innerWidth < 700 ? x * S + 6 : (x + bw + 4) * S) + 'px';
-    b.tag.style.top = ty + 'px';
-    if (b.hit && b.shown < b.pts) b.shown = still ? b.pts : Math.min(b.pts, b.shown + Math.max(1, b.pts / 30));
-    const label = b.pts ? `${b.name} +${Math.round(b.shown)}` : b.name;
-    if (b.tag.textContent !== label) b.tag.textContent = label;
+    // Labels are HTML so long package names stay readable. A missed block is thinner than its label, so misses in a row share the top one's.
+    const ty = (y + b.h / 2) * S, above = blocks[i + 1];
+    misses = b.pts ? 0 : misses + 1;
+    const hidden = !b.hit || (!b.pts && above?.hit && !above.pts) || ty > dockTop - 8 || ty < 0 || !$('end').hidden;
+    if (b.tag.hidden !== hidden) b.tag.hidden = hidden;
+    if (!hidden) {
+      const place = `translate(${wide ? (x + bw + 4) * S : x * S + 6}px,${ty}px) translateY(-50%)`;
+      if (b.place !== place) b.tag.style.transform = b.place = place;
+    }
+    if (b.hit && b.shown < b.pts) b.shown = still ? b.pts : Math.min(b.pts, b.shown + Math.max(1, b.pts / 30) * frames);
+    const label = b.pts ? `${b.name} +${Math.round(b.shown)}` : misses > 1 ? `${b.name} ×${misses}` : b.name;
+    if (b.label !== label) b.tag.textContent = b.label = label;
   }
 
   // Height counts up only once a block has landed.
@@ -274,24 +282,30 @@ function draw(ms) {
     shownMetres = rise.from + (metres - rise.from) * (1 - left ** 3);
   } else {
     rise = null;
-    shownMetres = still || Math.abs(metres - shownMetres) < .5 ? metres : shownMetres + (metres - shownMetres) * .12;
+    shownMetres = still ? metres : approach(shownMetres, metres, .12, frames, .5);
   }
   if (Math.round(shownMetres) !== lastMetres) hud();
 
-  bits = bits.filter(p => --p.life > 0);
+  const aged = p => (clock - p.born) / FRAME_MS;
+  if (bits.length) bits = bits.filter(p => aged(p) < p.life);
   for (const p of bits) {
-    p.x += p.vx; p.y += p.vy; p.vy += .07;
-    glowRect(p.x, p.y, 2, 2, p.c);
+    const { x, y } = dustAt(p, aged(p));
+    glowRect(x, y, 2, 2, p.c);
   }
   if (open) {
-    const hx = W / 2 + (still ? 0 : Math.sin(ms / 700) * 10), hy = Math.max(14, top - 30);
+    moveCrane(ms, Math.min(top, ground - 4), bw); // stops at ground level when the view climbs past the tower
+    const hx = Math.round(crane.x), hy = Math.round(crane.y), half = 14;
     glowRect(hx, 0, 1, hy, '#f6ead0', .5);
-    glowRect(hx - 5, hy, 11, 2, '#f6ead0', .5);
-    glowRect(hx - 5, hy + 2, 2, 4, '#f6ead0', .5);
-    glowRect(hx + 4, hy + 2, 2, 4, '#f6ead0', .5);
+    glowRect(hx - half, hy, half * 2, 2, '#f6ead0', .5);
+    glowRect(hx - half, hy + 2, 2, LEG - 2, '#f6ead0', .5);
+    glowRect(hx + half - 2, hy + 2, 2, LEG - 2, '#f6ead0', .5);
     // Ducky rides the crane hook and reacts to each answer.
     const state = ms < mood.until ? mood.state : left > 0 && left <= 5 && !busy ? 'worried' : 'idle';
-    glowingDuck(hx - 8, hy - 14, 1, { state, hat: HAT, ms, still });
+    glowingDuck(hx - DUCK_W / 2, hy - DUCK_H, 1, { state, hat: HAT, ms, still });
+  } else crane = null;
+  if (smallBlur) {
+    bloom.clearRect(0, 0, W, H);
+    bloom.drawImage(gl.canvas, 0, 0);
   }
   if (view) drawEnd(ms);
   requestAnimationFrame(draw);
@@ -305,11 +319,16 @@ async function api(path, body) {
   return data;
 }
 
+/** Writes only a change: replacing text, even with the same text, costs a layout. */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function hud() {
-  $('time').textContent = left == null ? '' : left + 's';
-  $('score').textContent = score + ' pts';
+  setText($('time'), left == null ? '' : left + 's');
+  setText($('score'), score + ' pts');
   lastMetres = Math.round(shownMetres);
-  $('height').textContent = metresText(shownMetres);
+  setText($('height'), metresText(shownMetres));
 }
 
 function lock(on) {
@@ -317,11 +336,18 @@ function lock(on) {
   $('drop').disabled = $('skip').disabled = on;
 }
 
+/** Fades new content in while it slides up a little. It can be used and focused from the first frame. */
+function enter(...elements) {
+  if (still) return;
+  for (const el of elements) el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(.16,1,.3,1)' });
+}
+
 /** Swaps the input row for the Climb button, or back. */
 function showClimb(on) {
   $('f').hidden = on;
   $('climb').hidden = !on;
   $(on ? 'climb' : 'a').focus();
+  enter($(on ? 'climb' : 'f'));
 }
 
 function stopClock() { clearInterval(ticking); ticking = null; }
@@ -334,6 +360,7 @@ async function ask() {
   total = p.total;
   $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
   $('q').textContent = p.text;
+  enter($('num'), $('q'));
   $('msg').textContent = '';
   $('a').value = '';
   lock(false);
@@ -357,7 +384,7 @@ function addBlock(name, pts) {
   return new Promise(landed => blocks.push({
     name, pts, tag, shown: 0, c: pts ? COLORS[blocks.length % COLORS.length] : '#666a85',
     h: pts ? 10 + Math.round(pts * .34) : 4, y: 0,
-    drop: still ? 0 : 90, v: 0, hit: false, settled: false, landed,
+    start: clock, drop: 0, hit: false, landed,
   }));
 }
 
@@ -372,7 +399,7 @@ async function typingStops() {
 const OUT_OF_TIME = 'Out of time.'; // the server's wording for a late answer too
 const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format(n);
 
-/** Shows a prompt's result, then waits for the player to climb. */
+/** Shows a prompt's result and, once the block lands, the Climb button. Resolves without waiting for the click. */
 async function after(result, message, name, points) {
   const mine = run;
   stopClock();
@@ -564,8 +591,8 @@ function drawEnd(ms) {
   if ($('total').textContent !== line) $('total').textContent = line;
 
   const m = $('mini').getContext('2d');
-  m.clearRect(0, 0, 80, 80);
-  drawDuck(m, 0, 0, 5, { state: view.state, hat: view.hat, ms, still });
+  m.clearRect(0, 0, DUCK_W, DUCK_H + 4);
+  drawDuck(m, 0, 4, 1, { state: view.state, hat: view.hat, ms, still });
 
   const r = $('racks').getContext('2d');
   r.clearRect(0, 0, chartW, 30);
