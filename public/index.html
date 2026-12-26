@@ -6,9 +6,24 @@
 <title>Stackillion: the daily tech stack</title>
 <meta name="description" content="Seven tech prompts a day. The rarer your answer, the taller your stack.">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Silkscreen:wght@400;700&family=Space+Mono&display=swap" rel="stylesheet">
+<link rel="modulepreload" href="/app.js">
+<link rel="modulepreload" href="/motion.js">
+<link rel="modulepreload" href="/scene.js">
+<link rel="modulepreload" href="/duck.js">
+<link rel="modulepreload" href="/stats.js">
+<link rel="modulepreload" href="/rise.js">
+<link rel="modulepreload" href="/sound.js">
 <style>
-:root{--glow:1;--ink:#161a33;--deep:#10132b;--cream:#f6ead0;--muted:#f6ead0b8;--coral:#e8685a;--teal:#3fb6a8;--pix:'Silkscreen',monospace;--mono:'Space Mono',monospace;--read:'Atkinson Hyperlegible Next',system-ui,sans-serif}
+/* Stand-ins sized like the web fonts, so text does not move when those arrive. */
+@font-face{font-family:'Silkscreen Fallback';font-weight:400;src:local('Courier New'),local('Cousine'),local('Liberation Mono');size-adjust:111.3%;ascent-override:92.5%;descent-override:22.5%;line-gap-override:0%}
+@font-face{font-family:'Silkscreen Fallback';font-weight:700;src:local('Courier New Bold'),local('Cousine Bold'),local('Liberation Mono Bold');size-adjust:128.3%;ascent-override:80.3%;descent-override:19.5%;line-gap-override:0%}
+@font-face{font-family:'Atkinson Fallback';font-weight:400;src:local('Arial'),local('Arimo'),local('Liberation Sans'),local('Roboto');size-adjust:99.2%;ascent-override:98.8%;descent-override:32.2%;line-gap-override:0%}
+@font-face{font-family:'Atkinson Fallback';font-weight:700;src:local('Arial Bold'),local('Arimo Bold'),local('Liberation Sans Bold'),local('Roboto Bold');size-adjust:99.4%;ascent-override:98.6%;descent-override:32.2%;line-gap-override:0%}
+@font-face{font-family:'Space Mono Fallback';font-weight:400;src:local('Courier New'),local('Cousine'),local('Liberation Mono');size-adjust:102%;ascent-override:109.8%;descent-override:35.3%;line-gap-override:0%}
+:root{--glow:1;--ink:#161a33;--deep:#10132b;--cream:#f6ead0;--muted:#f6ead0b8;--coral:#e8685a;--teal:#3fb6a8;--pix:'Silkscreen','Silkscreen Fallback',monospace;--mono:'Space Mono','Space Mono Fallback',monospace;--read:'Atkinson Hyperlegible Next','Atkinson Fallback',system-ui,sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
 body{overflow:hidden;background:var(--ink);color:var(--cream);font:14px/1.4 var(--mono)}
 ::selection{background:var(--teal);color:var(--ink)}

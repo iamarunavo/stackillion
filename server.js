@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip } from 'node:zlib';
 import { createGame, openDb } from './lib/game.js';
 import { createLimiter, createBudget, DAILY_CAP } from './lib/limits.js';
 import { createLlm } from './lib/llm.js';
@@ -21,6 +24,30 @@ const FILES = {
   '/scene.js': ['public/scene.js', 'text/javascript'],
   '/sound.js': ['public/sound.js', 'text/javascript'],
 };
+
+const ENCODERS = { br: promisify(brotliCompress), gzip: promisify(gzip) }; // best first
+const packed = new Map(); // "encoding etag" -> compressed body, so each version of a file is compressed once
+
+/** The best encoding the browser accepts, or undefined to send the file as it is. */
+function encodingFor(header = '') {
+  const refused = /;\s*q=0(\.0*)?\s*$/;
+  const accepted = header.split(',').filter(part => !refused.test(part)).map(part => part.split(';')[0].trim().toLowerCase());
+  return Object.keys(ENCODERS).find(name => accepted.includes(name));
+}
+
+/** Sends a page file. The browser keeps it but asks every time, so a deploy shows at once and an unchanged file costs a 304. */
+async function sendFile(req, res, [file, type]) {
+  const raw = await readFile(new URL(file, import.meta.url));
+  const etag = `W/"${createHash('sha256').update(raw).digest('base64url').slice(0, 22)}"`; // weak: every encoding shares it
+  const headers = { etag, 'cache-control': 'no-cache', vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
+  if (req.headers['if-none-match']?.split(',').some(tag => tag.trim() === etag)) return res.writeHead(304, headers).end();
+  headers['content-type'] = `${type}; charset=utf-8`;
+  const encoding = encodingFor(req.headers['accept-encoding']);
+  if (!encoding) return res.writeHead(200, headers).end(raw);
+  const key = `${encoding} ${etag}`;
+  if (!packed.has(key)) packed.set(key, await ENCODERS[encoding](raw));
+  res.writeHead(200, { ...headers, 'content-encoding': encoding }).end(packed.get(key));
+}
 
 const MINUTE = 60_000, DAY = 86_400_000;
 // Per visitor address: [counter, requests, window]. Routes not listed share OTHER_LIMIT.
@@ -43,10 +70,7 @@ export function createApp(game, { env = process.env, limiter = createLimiter() }
     const json = (status, value) => send(status, 'application/json', JSON.stringify(value));
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
-      if (req.method === 'GET' && Object.hasOwn(FILES, path)) {
-        const [file, type] = FILES[path];
-        return send(200, type, await readFile(new URL(file, import.meta.url)));
-      }
+      if (req.method === 'GET' && Object.hasOwn(FILES, path)) return await sendFile(req, res, FILES[path]);
       if (req.method !== 'POST' || !path.startsWith('/api/')) return json(404, { error: 'not found' });
       const who = address(req);
       if (!(LIMITS[path] ?? OTHER_LIMIT).every(([name, limit, windowMs]) => limiter.allow(`${name}:${who}`, limit, windowMs))) return json(429, SLOW_DOWN);
