@@ -8,7 +8,7 @@ A daily tech trivia game where a correct answer scores more when fewer people wo
 
 ![The result screen: rank, total score and the points for each of the seven answers](docs/images/result.png)
 
-Everyone gets the same seven prompts each day. The game is plain JavaScript on Node's built-in modules, with no packages to install to run it. The idea comes from [Krillion](https://www.krillion.org/).
+Everyone gets the same seven prompts each day. The game is plain JavaScript on Node's built-in modules, with no packages to install to run it. The idea comes from [Krillion](https://krillion.io/).
 
 **Contents:** [How a round works](#how-a-round-works) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Scoring](#scoring) · [Prompts and the depth check](#prompts-and-the-depth-check) · [Configuration](#configuration) · [Project structure](#project-structure) · [Testing](#testing) · [Deployment](#deployment) · [Running it day to day](#running-it-day-to-day) · [Limitations](#limitations) · [Results](#results) · [What I learned](#what-i-learned) · [Contributing](#contributing) · [License](#license)
 
