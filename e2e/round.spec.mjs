@@ -214,6 +214,19 @@ test('a session that expired during the pause shows the error and does not hang'
   await expect(page.locator('#num')).toHaveText('Prompt 2 of 7');
 });
 
+test('misses in a row share one label', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#start').click();
+  for (let i = 0; i < 2; i++) {
+    await expect(page.locator('#skip')).toBeEnabled();
+    await page.locator('#skip').click();
+    await expect(page.locator('#climb')).toBeVisible({ timeout: 8000 });
+    if (i === 0) await expect(page.locator('.tag:visible')).toHaveText(['missed']);
+    if (i === 0) await page.locator('#climb').click();
+  }
+  await expect(page.locator('.tag:visible')).toHaveText(['missed ×2']);
+});
+
 test('bright parts of the scene are drawn into the glow layer', async ({ page }) => {
   await page.goto('/');
   await painted(page);

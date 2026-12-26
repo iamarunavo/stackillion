@@ -249,8 +249,8 @@ function draw(ms) {
     const scale = H < 190 ? 1 : 2; // short windows have no room for the big one under the title
     glowingDuck((W - DUCK_W * scale) / 2, gy - 4 - DUCK_H * scale, scale, { hat: HAT, ms, still });
   }
-  let top = gy - 4;
-  for (const b of blocks) {
+  let top = gy - 4, misses = 0;
+  for (const [i, b] of blocks.entries()) {
     top -= b.h;
     b.y = top;
     fall(b);
@@ -261,16 +261,17 @@ function draw(ms) {
     (b.pts ? glowRect : R)(x, y, bw, 2, '#ffffff66', .8);
     R(x + bw - 6, y, 6, b.h - 1, '#00000033');
     for (let rx = x + 6; rx < x + bw - 10; rx += 7) R(rx, y + 4, 2, Math.max(0, b.h - 9), '#00000026');
-    // Labels are HTML so long package names stay readable.
-    const ty = (y + b.h / 2) * S;
-    const hidden = !b.hit || ty > dockTop - 8 || ty < 0 || !$('end').hidden;
+    // Labels are HTML so long package names stay readable. A missed block is thinner than its label, so misses in a row share the top one's.
+    const ty = (y + b.h / 2) * S, above = blocks[i + 1];
+    misses = b.pts ? 0 : misses + 1;
+    const hidden = !b.hit || (!b.pts && above?.hit && !above.pts) || ty > dockTop - 8 || ty < 0 || !$('end').hidden;
     if (b.tag.hidden !== hidden) b.tag.hidden = hidden;
     if (!hidden) {
       const place = `translate(${wide ? (x + bw + 4) * S : x * S + 6}px,${ty}px) translateY(-50%)`;
       if (b.place !== place) b.tag.style.transform = b.place = place;
     }
     if (b.hit && b.shown < b.pts) b.shown = still ? b.pts : Math.min(b.pts, b.shown + Math.max(1, b.pts / 30) * frames);
-    const label = b.pts ? `${b.name} +${Math.round(b.shown)}` : b.name;
+    const label = b.pts ? `${b.name} +${Math.round(b.shown)}` : misses > 1 ? `${b.name} ×${misses}` : b.name;
     if (b.label !== label) b.tag.textContent = b.label = label;
   }
 
