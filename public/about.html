@@ -36,14 +36,13 @@ a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 <main>
   <h1>How scoring works</h1>
   <p>You get seven prompts a day, with 25 seconds for each. An accepted answer is worth 10 to 100 points. The rarer it is, the more it scores and the taller your stack gets.</p>
-  <p>Where possible, AI models rate a list of answers for a prompt before anyone plays it. An AI judge decides whether your answer is real. If it isn't on the list, or only one model listed it, the judge's rating counts too. We set the tier of a few newer products by hand, because the models rate them badly. What other players answer can shift the score.</p>
+  <p>AI models set how rare an answer is, either before anyone plays the prompt or when the answer is first given. An AI judge decides whether your answer is real. We correct some ratings by hand, mostly for newer products. The same answer to the same prompt scores the same for everyone that day. We also show what share of players gave your answer. That number is only for fun and does not change your points.</p>
   <p>Python and npm package prompts work differently: the fewer weekly downloads a package has, the more it scores.</p>
   <h2 id="limits">Known limits</h2>
   <ul aria-labelledby="limits">
     <li>Many rarity tiers are set before play by AI models checked against each other. The rest come from the judge alone. Either can be wrong.</li>
     <li>A real answer can be rejected if the judge doesn't recognise it.</li>
     <li>The judge has a daily limit. Late in the day you may see "Couldn't check that one right now", or checks may be used up until tomorrow.</li>
-    <li>There are few players so far, so their answers barely change scores.</li>
     <li>Python and npm package prompts are scored by download counts, so a tiny package with the same name as something famous scores as rare.</li>
   </ul>
   <a href="/">Back to the game</a>

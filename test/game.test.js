@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { blend, packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
+import { packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
 import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
 import { createApp } from '../server.js';
@@ -33,13 +33,10 @@ function setup(options = {}) {
 /** A valid answer for whatever prompt is open. */
 const solve = prompt => prompt.kind === 'open' ? solveOpen(prompt) : `${prompt.letter ?? 'p'}-sample`;
 
-test('scores run from 10 to 100 and move with what players say', () => {
+test('package scores run from 10 to 100', () => {
   assert.equal(packageBase(500_000_000), 10);
   assert.equal(packageBase(60), 100);
   assert.equal(packageBase(null), 40);
-  assert.equal(blend(100), 100, 'no players yet: starting score');
-  assert.ok(blend(100, 500, 500, 600) < 20, 'a popular "rare" answer loses value');
-  assert.ok(blend(10, 1, 500, 600) > 80, 'a neglected "common" answer gains value');
 });
 
 test('scores snap to Krillion-style levels', () => {
@@ -622,4 +619,84 @@ test('the database waits for a lock instead of failing at once', () => {
   const db = openDb(':memory:');
   const [timeout] = Object.values(db.prepare('PRAGMA busy_timeout').get());
   assert.equal(timeout, 5000, 'a write during a snapshot would fail with "database is locked"');
+});
+
+/** A new player's round, skipped forward to `prompt`, with their answer to it. */
+async function playerAnswers(game, prompt, guess, player) {
+  const { id } = game.start(player);
+  while (game.next(id).text !== prompt.text) game.skip(id);
+  return game.answer(id, guess);
+}
+
+test('everyone who gives an answer gets the points the first player got', async () => {
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 4 }) });
+  const results = [await game.answer(id, 'zork')];
+  for (let n = 2; n <= 30; n++) results.push(await playerAnswers(game, prompt, 'zork', `player-${n}`));
+  assert.deepEqual([1, 2, 5, 30].map(n => results[n - 1].points), [85, 85, 85, 85]);
+});
+
+test('two spellings of one answer score the same, whatever the judge says the second time', async () => {
+  const judge = async (_p, guess) => ({ valid: true, name: guess, tier: guess === 'VS Code' ? 2 : 5 });
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge });
+  assert.equal((await game.answer(id, 'VS Code')).points, 30);
+  assert.equal((await playerAnswers(game, prompt, 'vscode')).points, 30);
+});
+
+test('two answers judged at the same moment get the same points', async () => {
+  let tier = 0;
+  const judge = async () => ({ valid: true, name: 'Zork', tier: ++tier });
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge });
+  const other = game.start().id;
+  while (game.next(other).text !== prompt.text) game.skip(other);
+  const [a, b] = await Promise.all([game.answer(id, 'zork'), game.answer(other, 'zork')]);
+  assert.equal(a.points, b.points);
+});
+
+test('changing the answer key at midday leaves points already given alone', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  seedKey(db, prompt.id, [{ name: 'Zork', tier: 2 }]);
+  assert.equal((await game.answer(id, 'zork')).points, 30);
+  db.prepare('UPDATE answer_key SET tier = 5 WHERE prompt_id = ?').run(prompt.id);
+  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 30);
+});
+
+test('the same prompt on a later date is rated again', async () => {
+  let tier = 2;
+  const judge = async () => ({ valid: true, name: 'Zork', tier });
+  const { game, db, tick, id, prompt } = await atOpenPrompt(plain, { judge });
+  assert.equal((await game.answer(id, 'zork')).points, 30);
+  const today = game.start().date;
+  tick(86_400_000);
+  const later = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
+  db.prepare('INSERT OR REPLACE INTO days (date, prompts) VALUES (?, ?)').run(later, JSON.stringify(game.dayPrompts(today)));
+  tier = 5;
+  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 100);
+});
+
+test('fixed points leave the player share, count and rarer hint as they were', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'Zork', 3);
+  seed.run(prompt.id, 'Quill', 1);
+  const r = await game.answer(id, 'zork');
+  assert.deepEqual([r.points, r.share, r.same, r.players, r.rarer], [60, 75, 3, 4, 'Quill']);
+});
+
+test('a package answer keeps its points when its download count changes that day', async () => {
+  let downloads = 500;
+  const { game, db } = setup({ fetcher: url => registry(downloads)(url) });
+  const first = await atPackagePrompt(game);
+  const guess = solve(first.prompt);
+  const { points } = await game.answer(first.id, guess);
+  downloads = 500_000_000;
+  db.exec('DELETE FROM cache');
+  assert.equal((await playerAnswers(game, first.prompt, guess)).points, points);
+});
+
+test('saved points are dropped after a week', () => {
+  const { game, db } = setup();
+  const add = db.prepare("INSERT INTO answer_points (date, prompt_id, key, points) VALUES (?, 'p', 'k', 10)");
+  for (const date of ['2027-02-21', '2027-02-22', '2027-03-01']) add.run(date);
+  game.start();
+  assert.deepEqual(db.prepare('SELECT date FROM answer_points ORDER BY date').all().map(r => r.date), ['2027-02-22', '2027-03-01']);
 });
