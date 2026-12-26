@@ -18,10 +18,13 @@ test('depth counts only names that both models give, banded by their average tie
   assert.deepEqual(depthOf([a]), { agreed: 0, easy: 0, mid: 0, rare: 0 }, 'one list agrees with nothing');
 });
 
-test('a prompt is deep enough with 12 agreed names and 2 in every band', () => {
-  assert.equal(deepEnough({ agreed: 12, easy: 2, mid: 2, rare: 2 }), true);
-  assert.equal(deepEnough({ agreed: 11, easy: 4, mid: 4, rare: 3 }), false);
-  assert.equal(deepEnough({ agreed: 30, easy: 20, mid: 9, rare: 1 }), false, 'no rare answers to reach');
+test('a prompt is deep enough with 7 agreed names, 2 of them easy and 2 harder', () => {
+  assert.equal(deepEnough({ agreed: 7, easy: 2, mid: 3, rare: 2 }), true);
+  assert.equal(deepEnough({ agreed: 6, easy: 2, mid: 2, rare: 2 }), false);
+  assert.equal(deepEnough({ agreed: 7, easy: 5, mid: 2, rare: 0 }), true, 'mid answers count as harder');
+  assert.equal(deepEnough({ agreed: 7, easy: 5, mid: 0, rare: 2 }), true, 'rare answers count as harder');
+  assert.equal(deepEnough({ agreed: 7, easy: 6, mid: 1, rare: 0 }), false, 'too few harder answers to reach');
+  assert.equal(deepEnough({ agreed: 7, easy: 1, mid: 4, rare: 2 }), false, 'too few easy answers');
 });
 
 test('the day generator avoids prompts it is told to, but never runs out', () => {
