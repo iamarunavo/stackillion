@@ -41,26 +41,6 @@ Everyone gets the same seven prompts each day. It is written in plain JavaScript
 
 Reloading the page never restarts a round. It carries on from the same prompt, and an open prompt's clock keeps running.
 
-This diagram shows the states of a round. The clock runs only while a prompt is open or an answer is being checked.
-
-```mermaid
-stateDiagram-v2
-    state "Prompt open, 25 s clock" as Open
-    state "Checking the answer" as Checking
-    state "Block lands, clock stopped" as Landed
-    state "Waiting for the player" as Paused
-    state "Result screen" as Result
-    [*] --> Open: Start stacking
-    Open --> Checking: submit, or time up with text typed
-    Checking --> Open: not accepted, time left
-    Checking --> Landed: accepted, or missed at time up
-    Open --> Landed: skip, or time up with an empty box
-    Landed --> Paused
-    Paused --> Open: ▲ Climb
-    Paused --> Result: ▲ See your stack
-    Result --> [*]
-```
-
 ## Quick start
 
 You need Node 22.13 or newer.
@@ -109,119 +89,21 @@ There are two kinds of prompt. **Open** prompts go to the judge, which is an AI 
 
 ### Checking one answer
 
-This is the path of an answer to an open prompt. The AI is asked only when no saved result settles the answer. Letter and spelling rules are checked in code first, because AI models often get them wrong.
+An answer to an open prompt goes through these steps. The AI is asked only when no saved result settles the answer.
 
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant S as Server
-    participant L as Listed tiers
-    participant C as Cache
-    participant M as Groq, then Gemini
-    participant W as Wikipedia
-    participant K as Answer key
-    B->>S: POST /api/answer
-    S->>S: check clock, letter and spelling rules
-    S->>L: tier set by hand?
-    alt listed, and the topic alone settles it
-        L-->>S: valid, with tier
-    else
-        S->>C: judged before?
-        opt not cached
-            S->>M: real? how rare?
-            opt every model failed
-                S->>W: matching article?
-            end
-            S->>C: save the decision
-        end
-        S->>K: tier rated before play?
-    end
-    S->>S: turn into points, keep the day's first points
-    S-->>B: accepted with points, or not accepted
-```
+1. **Clock, letter and spelling rules.** These are checked in code, because AI models often get them wrong.
+2. **Ratings set by hand.** [`data/listed-answers.json`](data/listed-answers.json) is a short list of products too new for the models to rate well.
+3. **Saved decisions.** Each decision is kept for good, so the same answer to the same prompt is always judged the same way.
+4. **AI models.** They are tried in the order configured, with 3 seconds for each. If one is out of quota, slow or gives an unusable reply, the next is asked.
+5. **Wikipedia.** It is asked only when every model fails. When models are set up, it can accept an answer but not reject one. If it finds no match, the player sees "Couldn't check that one right now" and can try again.
 
-- **Listed tiers** are a short file, [`data/listed-answers.json`](data/listed-answers.json), for products too new for the models to rate well.
-- **The cache** keeps each decision for good, so the same answer to the same prompt is always judged the same way.
-- **Models** are tried in the order configured, with 3 seconds for each. If one is out of quota, slow or gives an unusable reply, the next is asked.
-- **Wikipedia** can only accept an answer when models are configured. If it finds no match, the player sees "Couldn't check that one right now" and can try again. That is not saved.
-- **The answer key** holds answers that two models rated before anyone played the prompt. See [Prompts](#prompts).
+An accepted answer then gets its points. Many are already on the **answer key**, a list of answers that two models rated before anyone played the prompt. See [Prompts](#prompts).
 
 ### What is stored
 
 Everything is in one SQLite file: each day's prompts, rounds in progress, what players answered, the points each answer got that day, saved judge decisions and the results of the prompt checks. No names or email addresses are stored. A player is a random id kept in their browser.
 
-<details>
-<summary>Database tables</summary>
-
-Tables are linked by prompt id and date. There are no foreign keys, because prompts are built in code and from [`data/prompts.json`](data/prompts.json), then copied into `days` as JSON.
-
-```mermaid
-erDiagram
-    days ||--o{ plays : "date"
-    days ||--o{ answer_points : "date"
-    days }o--o{ answers : "prompt ids"
-    days }o--o{ prompt_stats : "prompt ids"
-    days }o--o{ depth : "prompt ids"
-    depth ||--o{ answer_key : "prompt_id"
-    days {
-        text date PK
-        text prompts "seven prompts, JSON"
-    }
-    plays {
-        text date PK
-        text player PK "random browser id"
-        text session "that day's round"
-    }
-    answers {
-        text prompt_id PK
-        text answer PK
-        int count
-    }
-    answer_points {
-        text date PK
-        text prompt_id PK
-        text key PK "answer, spelling evened out"
-        int points "fixed for that day"
-    }
-    prompt_stats {
-        text prompt_id PK
-        int accepted
-        int rejected
-        int skipped
-    }
-    depth {
-        text prompt_id PK
-        int agreed
-        int easy
-        int mid
-        int rare
-        text models
-        int tries
-        int at
-        int keyed
-    }
-    answer_key {
-        text prompt_id PK
-        text key PK
-        text name
-        int tier
-        int models "1 or 2"
-    }
-    sessions {
-        text id PK
-        text data "round state, JSON"
-        int created
-    }
-    cache {
-        text key PK
-        text value
-        int fetched_at
-    }
-```
-
-`sessions` keeps a round for a day, so a reload or a server restart does not end it, and `plays` links each player to their round. `answers` counts what players said, which gives the share on screen. `answer_points` holds the points each answer scored on a day, for seven days. `cache` holds judge decisions, package records and the daily count of judge calls.
-
-</details>
+Rounds are kept for a day, so a reload or a server restart does not end one. The points of each answer are kept for a week. The tables are defined in [`lib/game.js`](lib/game.js).
 
 ## Scoring
 
@@ -288,24 +170,9 @@ No prompt repeats within 30 days. Days are generated two weeks ahead and saved.
 
 Some combinations have too few good answers. "Hardware starting with M" was one. A background prompt checker finds them. It asks two AI providers to list up to 30 answers each, with tiers. One model alone pads its list with weak answers, so only names that both give are counted. This is the depth check.
 
-```mermaid
-flowchart TD
-    Timer["Every minute"] --> Budget{"Under 40 calls today?"}
-    Budget -->|no| Timer
-    Budget -->|yes| Next["Pick an unchecked prompt,<br/>upcoming days first"]
-    Next --> Ask["Ask both providers for answers"]
-    Ask --> Both{"Both replied?"}
-    Both -->|no| Pause["Pause for 15 minutes"]
-    Both -->|yes| Save["Save the result and the answer key"]
-    Save --> Deep{"Enough good answers?"}
-    Deep -->|yes| Use["Used in new days"]
-    Deep -->|no| Avoid["Avoided, and checked once more<br/>after a day"]
-    Save --> Swap["Swap failed or banned prompts<br/>out of days after today"]
-```
+A prompt passes with 7 shared names, including 2 easy ones (tier 1 or 2) and 2 harder ones (tier 3 to 5). A prompt that fails is avoided and checked once more after a day, and the better result is kept. The two lists also become the answer key used in scoring.
 
-A prompt passes with 7 shared names, including 2 easy ones (tier 1 or 2) and 2 harder ones (tier 3 to 5). The better of its two results is kept. The two lists also become the answer key used in scoring.
-
-The checker needs both providers. It stops once the day's AI calls, players' included, reach 40, or half of `JUDGE_DAILY_CAP` if that is lower. A busy day therefore checks fewer prompts. Prompt ids in [`data/banned-prompts.json`](data/banned-prompts.json) are avoided as well. If a day cannot be filled without them, the avoided ones are allowed back.
+The checker runs once a minute and takes prompts from the soonest days first. It needs both providers, and pauses for 15 minutes if one does not reply. It stops once the day's AI calls, players' included, reach 40, or half of `JUDGE_DAILY_CAP` if that is lower. A busy day therefore checks fewer prompts. Prompt ids in [`data/banned-prompts.json`](data/banned-prompts.json) are avoided as well. If a day cannot be filled without them, the avoided ones are allowed back.
 
 When it starts and after each check, the server swaps prompts that failed the depth check, or are banned, out of days after today. Today's set never changes. A swap can leave three or more prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
 
