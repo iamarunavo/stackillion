@@ -24,7 +24,7 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **An answer missing from a full key gets tier 3 or higher.** Two models listing up to 30 answers each and both leaving it out suggests it is not common. A full key has 12 shared names. This number is separate from the depth rule.
 
-**A few tiers are set by hand.** The models have not caught up with some new products. A hand-kept table for everything was rejected as too much upkeep, so the list is only for misses found in play.
+**A few tiers are set by hand.** The models have not caught up with some new products. A hand-kept table for everything was rejected as too much upkeep, so the list is only for misses found in play or by checking ratings against public counts.
 
 **Wikipedia page views do not affect scores.** Of 20 answers with a known tier, page views ranked 11 wrongly, 10 of them too rare. People rarely look up the tools they use. The ranges overlap, so no threshold fixes it.
 
