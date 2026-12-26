@@ -28,9 +28,21 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **Scores snap to fixed levels.** Every final score is 10, 15, 30, 60, 85 or 100, so a score always has a name.
 
+**Points are fixed for the day.** The first accepted use of an answer saves its points, and every player who gives it that day gets them. Player shares stay on screen and do not change points. Package prompts still score by downloads. The points used to blend the rating with player counts, so the same answer paid differently depending on when you played. A lower player weight was rejected. At a weight of 10, a 100-point answer drops to 85 once 1 of 2 players gives it. At 25, it drops after 2 of 4. Fixed ratings with a manual check are also the closest to Krillion's FAQ.
+
+**Outside measures of rarity are not used.** Word frequency from `wordfreq` disagreed with our tiers on 29% of pairs over 258 answers. Stack Overflow tag counts disagreed on about 1 in 6 pairs of programming languages. Google Trends has an apply-only alpha API, and low search volumes show as 0 or as noise.
+
+**Doubtful ratings are checked by hand.** `scripts/review-tiers.mjs` lists answers that the two models rated two or more tiers apart. Corrections go in `data/listed-answers.json`.
+
 ## Prompts
 
 **Prompts are topics plus twists.** Narrow topics get fewer twists, set by topic. Vague topics such as gadgets have no letter twists, because one model lists products and the other lists kinds of device, and nothing matches.
+
+**Most prompts should not be spelling puzzles.** A player found the game narrow because every prompt had a letter rule. Our schedule had 3 to 7 letter or spelling prompts a day. In 360 Krillion prompts over 52 days, about 11% were spelling prompts, and 46 of the 52 days had at most one. A day now has at most one, on about half the days. A cap of two was rejected because it is still above Krillion's rate.
+
+**Twists about meaning are written by hand.** 157 prompts in `data/prompts.json` add nine kinds of twist. A day takes at most two of one kind and at least two prompts for non-programmers, with a package prompt on about a third of days. We did not copy Krillion's prompts.
+
+**The day starts at 12:00 am in New York.** It follows summer time, so one day a year has 25 hours and one has 23.
 
 **Product lines, not models.** For gadgets, consoles and retro products, "iPhone 15 Pro Max" counts as "iPhone". Telling the judge "never a model" made it reject models, so the rule says what a model counts as.
 
@@ -40,7 +52,9 @@ The choices that still shape the code, and why they were made. All date from Dec
 
 **A failed prompt gets one more try.** Early scores taken when quota was nearly gone were noise: broad prompts went from 1 shared name to between 9 and 12 when scored again. A failing prompt is avoided at once, scored again after a day, and keeps the better score.
 
-**Today's prompts never change.** Everyone must play the same set, so a reroll replaces only later days.
+**Weak prompts are swapped out unattended.** When it starts and after each vetting, the server replaces failed and banned prompts in days after today. Manual rerolls were rejected, because the game has to run without anyone watching. A swap can leave three or more prompts of one twist, but never two spelling prompts, a repeated topic, or a repeat within 30 days.
+
+**Today's prompts never change.** Everyone must play the same set, so a swap or a reroll replaces only later days.
 
 ## Quota and fair play
 

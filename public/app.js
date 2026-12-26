@@ -1,5 +1,6 @@
 import { drawDuck, duckPlace, HEIGHT as DUCK_H, isDecember, WIDTH as DUCK_W } from './duck.js';
 import { RANKS, rankFor, recordDay, streak, best, lastDays, cleanHistory, rarity, crowdLine, untilNext } from './stats.js';
+import { dayAt } from './day.js';
 import { riseFor, liftAt } from './rise.js';
 import { FRAME_MS, dropAt, approach, dustAt } from './motion.js';
 import { rnd, createScene } from './scene.js';
@@ -402,11 +403,12 @@ async function ask() {
   $('a').value = '';
   lock(false);
   $('a').focus();
+  rejected = '';
   deadline = Date.now() + p.remaining * 1000;
   const tick = () => {
     left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     hud();
-    if (left === 0 && !busy) giveUp(OUT_OF_TIME);
+    if (left === 0 && !busy) timeUp();
   };
   tick();
   ticking = setInterval(tick, 250);
@@ -434,6 +436,7 @@ async function typingStops() {
 }
 
 const OUT_OF_TIME = 'Out of time.'; // the server's wording for a late answer too
+const clockEnded = () => Date.now() >= deadline;
 const compact = n => new Intl.NumberFormat('en', { notation: 'compact' }).format(n);
 
 /** Shows a prompt's result and, once the block lands, the Climb button. Resolves without waiting for the click. */
@@ -443,7 +446,7 @@ async function after(result, message, name, points) {
   setCard(true);
   left = null;
   score += points;
-  const timedOut = message === OUT_OF_TIME, landing = addBlock(name, points);
+  const timedOut = clockEnded(), landing = addBlock(name, points);
   mood = { state: points >= 72 ? 'cheer' : points ? 'idle' : 'sad', until: performance.now() + 2200 };
   $('msg').textContent = message;
   hud();
@@ -493,10 +496,8 @@ function reject(reason) {
   f.classList.add('shake');
 }
 
-$('f').onsubmit = async e => {
-  e.preventDefault();
-  const guess = $('a').value.trim();
-  if (busy || !guess) return;
+let rejected = '';
+async function submit(guess) {
   lock(true);
   $('msg').textContent = 'Checking…';
   try {
@@ -504,6 +505,8 @@ $('f').onsubmit = async e => {
     if (r.skipped) return await after(r, r.reason, 'missed', 0);
     if (!r.correct) {
       lock(false);
+      if (clockEnded()) return await giveUp(OUT_OF_TIME);
+      rejected = guess;
       r.suggestion ? sound.suggest() : sound.wrong();
       reject(r.suggestion ? `Did you mean ${r.suggestion}? Press Enter to use it.` : r.reason);
       if (r.suggestion) $('a').value = r.suggestion;
@@ -515,10 +518,24 @@ $('f').onsubmit = async e => {
     if (r.rarer) facts.push(`Rarer: ${r.rarer}.`);
     await after(r, facts.join(' '), r.name, r.points);
   } catch (error) {
-    if (!error.limited) return fail(error);
+    const ended = clockEnded();
+    if (!ended && !error.limited) return fail(error);
     lock(false);
+    if (ended) return giveUp(OUT_OF_TIME);
     reject(error.message);
   }
+}
+
+function timeUp() {
+  const guess = $('a').value.trim();
+  if (guess && guess !== rejected) submit(guess);
+  else giveUp(OUT_OF_TIME);
+}
+
+$('f').onsubmit = e => {
+  e.preventDefault();
+  const guess = $('a').value.trim();
+  if (!busy && guess) submit(guess);
 };
 $('skip').onclick = e => { if (e.detail < 2) giveUp('Skipped.'); }; // a double click on Climb ends on Skip
 
@@ -688,7 +705,7 @@ function showNextStack() {
 let finishedToday = false;
 /** The start button says what a click will do: this browser may have today's round open or finished. */
 function labelStart() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = dayAt(Date.now());
   let started;
   try { started = localStorage.getItem(STARTED_KEY); } catch {}
   finishedToday = loadHistory()[today] != null;

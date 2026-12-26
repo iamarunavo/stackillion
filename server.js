@@ -18,6 +18,7 @@ const FILES = {
   '/app.js': ['public/app.js', 'text/javascript'],
   '/favicon.svg': ['public/favicon.svg', 'image/svg+xml'],
   '/stats.js': ['public/stats.js', 'text/javascript'],
+  '/day.js': ['public/day.js', 'text/javascript'],
   '/duck.js': ['public/duck.js', 'text/javascript'],
   '/rise.js': ['public/rise.js', 'text/javascript'],
   '/motion.js': ['public/motion.js', 'text/javascript'],
@@ -57,6 +58,25 @@ const LIMITS = {
 };
 const OTHER_LIMIT = [['api', 120, MINUTE]];
 const SLOW_DOWN = { error: 'slow down', reason: 'Slow down a little and try again.' };
+
+/** Swaps weak prompts out of future days. It never throws: the game can run on the days it has. */
+function repair(game) {
+  try {
+    const swapped = game.repairDays();
+    if (swapped) console.log(`Swapped ${swapped} weak prompt(s) out of future days.`);
+  } catch (error) {
+    console.error('day repair failed:', error.message);
+  }
+}
+
+/** One vetting step, then a repair if it scored a prompt. It never rejects, so one failure can't end the timer's work. */
+export async function vetAndRepair(vetter, game) {
+  try {
+    if (await vetter.vetNext() === 'vetted') repair(game);
+  } catch (error) {
+    console.error('vetting failed:', error.message);
+  }
+}
 
 export function createApp(game, { env = process.env, limiter = createLimiter() } = {}) {
   // Behind a proxy every request comes from the proxy, so its header names the visitor; trust it only when told to.
@@ -107,6 +127,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   restorePending(dbPath);
   const db = openDb(dbPath);
   const game = createGame({ db });
+  repair(game); // a prompt banned in this release must go from days already picked
   const port = Number(process.env.PORT) || 3000;
   createApp(game).listen(port, () => console.log(`Stackillion on http://localhost:${port}`));
   const llm = createLlm({ env: process.env, timeoutMs: 30_000 });
@@ -114,6 +135,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Shares the judge's daily counter, which lives in the database.
     const budget = createBudget({ db, cap: Number(process.env.JUDGE_DAILY_CAP) || DAILY_CAP });
     const vetter = createVetter({ db, llm, budget, pool: buildPool() });
-    setInterval(() => vetter.vetNext().catch(error => console.error('vetting failed:', error.message)), 60_000).unref();
+    setInterval(() => vetAndRepair(vetter, game), 60_000).unref();
   }
 }

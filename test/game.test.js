@@ -4,10 +4,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { blend, packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
+import { packageBase, snapToTier, answerKey, keyedTier, TIER_POINTS } from '../lib/match.js';
 import { createGame, openDb, SECONDS } from '../lib/game.js';
-import { buildPool, pickDay, REPEAT_DAYS } from '../lib/prompts.js';
-import { createApp } from '../server.js';
+import { buildPool, pickDay, followsMix, REPEAT_DAYS } from '../lib/prompts.js';
+import { createApp, vetAndRepair } from '../server.js';
 import { solve as solveOpen } from '../e2e/support.mjs';
 
 const reply = (status, body) => ({ status, ok: status < 400, json: async () => body });
@@ -33,13 +33,10 @@ function setup(options = {}) {
 /** A valid answer for whatever prompt is open. */
 const solve = prompt => prompt.kind === 'open' ? solveOpen(prompt) : `${prompt.letter ?? 'p'}-sample`;
 
-test('scores run from 10 to 100 and move with what players say', () => {
+test('package scores run from 10 to 100', () => {
   assert.equal(packageBase(500_000_000), 10);
   assert.equal(packageBase(60), 100);
   assert.equal(packageBase(null), 40);
-  assert.equal(blend(100), 100, 'no players yet: starting score');
-  assert.ok(blend(100, 500, 500, 600) < 20, 'a popular "rare" answer loses value');
-  assert.ok(blend(10, 1, 500, 600) > 80, 'a neglected "common" answer gains value');
 });
 
 test('scores snap to Krillion-style levels', () => {
@@ -167,7 +164,8 @@ test('the pool is topics and twists, with no answer lists', () => {
 });
 
 test('topics get twists by how broad they are', () => {
-  const pool = buildPool().filter(p => p.kind === 'open');
+  // Hand-written rows have no category; they must not count towards a built-in topic's twists.
+  const pool = buildPool().filter(p => p.kind === 'open' && p.category.length);
   const of = template => pool.filter(p => p.template === template);
   const qualifiers = template => of(template).filter(p => !p.letter && !p.rule && !p.id.endsWith(':any'));
   for (const [template, least] of [['hardware', 4], ['gadget', 4], ['retro', 3], ['editor', 2]]) {
@@ -280,9 +278,9 @@ test('the judge is not asked when a letter or spelling rule fails', async () => 
   const letter = await atOpenPrompt(p => p.letter, { judge });
   const wrongStart = letter.prompt.letter === 'z' ? 'a thing' : 'zz thing';
   assert.equal((await letter.game.answer(letter.id, wrongStart)).correct, false);
-  const rule = await atOpenPrompt(p => p.rule?.startsWith('without:'), { judge });
-  const c = rule.prompt.rule.split(':')[1];
-  assert.equal((await rule.game.answer(rule.id, `${c}${c}${c} unlisted`)).correct, false);
+  const rule = await atOpenPrompt(p => /^(has|without):/.test(p.rule ?? ''), { judge });
+  const [kind, c] = rule.prompt.rule.split(':');
+  assert.equal((await rule.game.answer(rule.id, kind === 'has' ? 'qqq' : `${c}${c}${c} unlisted`)).correct, false);
   assert.equal(judge.calls, 0);
 });
 
@@ -469,12 +467,12 @@ test('a player gets one round a day: starting again returns it, with its results
 
 test('a finished round stays finished all day, and the next day brings a new one', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'daily-')), 'test.db');
-  let time = Date.parse('2027-03-01T00:00:00Z');
+  let time = Date.parse('2027-03-01T05:00:00Z');
   const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
   const game = make();
   const { id } = game.start('p');
   for (let i = 0; i < 7; i++) { game.next(id); game.skip(id); }
-  time = Date.parse('2027-03-01T23:59:59Z');
+  time = Date.parse('2027-03-02T04:59:59Z');
   const again = make().start('p');
   assert.equal(again.id, id, 'after a restart too');
   assert.equal(again.results.length, 7);
@@ -531,13 +529,21 @@ test('a long pause between prompts costs no time: the clock starts at next', () 
   assert.equal(game.next(id).remaining, SECONDS);
 });
 
+test('a round stays open through the 25-hour day when the clocks go back', () => {
+  let time = Date.parse('2027-11-07T04:00:00Z');
+  const game = createGame({ db: openDb(':memory:'), now: () => time });
+  const { id } = game.start('p');
+  time = Date.parse('2027-11-08T04:59:00Z');
+  assert.equal(game.start('p').id, id);
+});
+
 test('a session older than a day is gone, after a restart too', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'sessions-')), 'test.db');
   let time = Date.parse('2027-03-01T12:00:00Z');
   const make = () => createGame({ db: openDb(path), fetcher: registry(500), now: () => time });
   const game = make();
   const { id } = game.start('p');
-  time += 86_400_001;
+  time += 25 * 3_600_000 + 1;
   assert.equal(game.next(id).error, 'unknown session');
   assert.equal(make().next(id).error, 'unknown session');
 });
@@ -563,14 +569,18 @@ test('play statistics count accepted, rejected and skipped answers per prompt', 
   assert.equal(ok.db.prepare('SELECT accepted FROM prompt_stats WHERE prompt_id = ?').get(ok.prompt.id).accepted, 1);
 });
 
-async function atPackagePrompt(game) {
-  const { id, date } = game.start();
-  for (const prompt of game.dayPrompts(date)) {
-    game.next(id);
-    if (prompt.kind === 'package') return { id, prompt };
-    game.skip(id);
+async function atPackagePrompt({ game, tick }) {
+  for (let day = 0; day < 60; day++, tick(86_400_000)) {
+    const { id, date } = game.start();
+    const prompts = game.dayPrompts(date);
+    if (!prompts.some(p => p.kind === 'package')) continue;
+    for (const prompt of prompts) {
+      game.next(id);
+      if (prompt.kind === 'package') return { id, prompt };
+      game.skip(id);
+    }
   }
-  assert.fail('every day has a package prompt');
+  assert.fail('no package prompt in 60 days');
 }
 
 test('packages: unused ones are refused, outages are reported', async () => {
@@ -578,8 +588,9 @@ test('packages: unused ones are refused, outages are reported', async () => {
     [{ downloads: 3 }, /almost nobody/],
     [{ fetcher: async () => { throw new Error('offline'); } }, /not answering/],
   ]) {
-    const { game } = setup(options);
-    const { id, prompt } = await atPackagePrompt(game);
+    const setting = setup(options);
+    const { game } = setting;
+    const { id, prompt } = await atPackagePrompt(setting);
     assert.match((await game.answer(id, solve(prompt))).reason, pattern);
   }
 });
@@ -612,7 +623,7 @@ test('each day gets a stack number counted from launch', () => {
 
 test('product topics name answers by product line', () => {
   const pool = buildPool();
-  const products = new Set(['gadget', 'retro', 'console']);
+  const products = new Set(['gadget', 'retro', 'console', 'device', 'part', 'product']);
   const lined = pool.filter(p => products.has(p.template));
   assert.ok(lined.length >= 3 && lined.every(p => p.lines === true));
   assert.ok(pool.filter(p => !products.has(p.template)).every(p => !('lines' in p)));
@@ -622,4 +633,250 @@ test('the database waits for a lock instead of failing at once', () => {
   const db = openDb(':memory:');
   const [timeout] = Object.values(db.prepare('PRAGMA busy_timeout').get());
   assert.equal(timeout, 5000, 'a write during a snapshot would fail with "database is locked"');
+});
+
+/** A new player's round, skipped forward to `prompt`, with their answer to it. */
+async function playerAnswers(game, prompt, guess, player) {
+  const { id } = game.start(player);
+  while (game.next(id).text !== prompt.text) game.skip(id);
+  return game.answer(id, guess);
+}
+
+test('everyone who gives an answer gets the points the first player got', async () => {
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 4 }) });
+  const results = [await game.answer(id, 'zork')];
+  for (let n = 2; n <= 30; n++) results.push(await playerAnswers(game, prompt, 'zork', `player-${n}`));
+  assert.deepEqual([1, 2, 5, 30].map(n => results[n - 1].points), [85, 85, 85, 85]);
+});
+
+test('two spellings of one answer score the same, whatever the judge says the second time', async () => {
+  const judge = async (_p, guess) => ({ valid: true, name: guess, tier: guess === 'VS Code' ? 2 : 5 });
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge });
+  assert.equal((await game.answer(id, 'VS Code')).points, 30);
+  assert.equal((await playerAnswers(game, prompt, 'vscode')).points, 30);
+});
+
+test('two answers judged at the same moment get the same points', async () => {
+  let tier = 0;
+  const judge = async () => ({ valid: true, name: 'Zork', tier: ++tier });
+  const { game, id, prompt } = await atOpenPrompt(plain, { judge });
+  const other = game.start().id;
+  while (game.next(other).text !== prompt.text) game.skip(other);
+  const [a, b] = await Promise.all([game.answer(id, 'zork'), game.answer(other, 'zork')]);
+  assert.equal(a.points, b.points);
+});
+
+test('changing the answer key at midday leaves points already given alone', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  seedKey(db, prompt.id, [{ name: 'Zork', tier: 2 }]);
+  assert.equal((await game.answer(id, 'zork')).points, 30);
+  db.prepare('UPDATE answer_key SET tier = 5 WHERE prompt_id = ?').run(prompt.id);
+  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 30);
+});
+
+test('the same prompt on a later date is rated again', async () => {
+  let tier = 2;
+  const judge = async () => ({ valid: true, name: 'Zork', tier });
+  const { game, db, tick, id, prompt } = await atOpenPrompt(plain, { judge });
+  assert.equal((await game.answer(id, 'zork')).points, 30);
+  const today = game.start().date;
+  tick(86_400_000);
+  const later = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
+  db.prepare('INSERT OR REPLACE INTO days (date, prompts) VALUES (?, ?)').run(later, JSON.stringify(game.dayPrompts(today)));
+  tier = 5;
+  assert.equal((await playerAnswers(game, prompt, 'zork')).points, 100);
+});
+
+test('fixed points leave the player share, count and rarer hint as they were', async () => {
+  const { game, db, id, prompt } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 3 }) });
+  const seed = db.prepare('INSERT INTO answers (prompt_id, answer, count) VALUES (?, ?, ?)');
+  seed.run(prompt.id, 'Zork', 3);
+  seed.run(prompt.id, 'Quill', 1);
+  const r = await game.answer(id, 'zork');
+  assert.deepEqual([r.points, r.share, r.same, r.players, r.rarer], [60, 75, 3, 4, 'Quill']);
+});
+
+test('a package answer keeps its points when its download count changes that day', async () => {
+  let downloads = 500;
+  const { game, db, tick } = setup({ fetcher: url => registry(downloads)(url) });
+  const first = await atPackagePrompt({ game, tick });
+  const guess = solve(first.prompt);
+  const { points } = await game.answer(first.id, guess);
+  downloads = 500_000_000;
+  db.exec('DELETE FROM cache');
+  assert.equal((await playerAnswers(game, first.prompt, guess)).points, points);
+});
+
+test('saved points are dropped after a week', () => {
+  const { game, db } = setup();
+  const add = db.prepare("INSERT INTO answer_points (date, prompt_id, key, points) VALUES (?, 'p', 'k', 10)");
+  for (const date of ['2027-02-21', '2027-02-22', '2027-03-01']) add.run(date);
+  game.start();
+  assert.deepEqual(db.prepare('SELECT date FROM answer_points ORDER BY date').all().map(r => r.date), ['2027-02-22', '2027-03-01']);
+});
+
+const POOL = buildPool();
+const ids = day => day.map(p => p.id);
+const dayAfter = (date, n) => new Date(Date.parse(date) + n * 86_400_000).toISOString().slice(0, 10);
+const storedDay = (db, date) => JSON.parse(db.prepare('SELECT prompts FROM days WHERE date = ?').get(date).prompts);
+const storeDay = (db, date, day) => db.prepare('INSERT OR REPLACE INTO days (date, prompts) VALUES (?, ?)').run(date, JSON.stringify(day));
+const failDepth = (db, id) => db.prepare("INSERT INTO depth (prompt_id, agreed, easy, mid, rare, models, tries, at) VALUES (?, 3, 1, 1, 1, 'judge/m1,gemini/m2', 1, 0)").run(id);
+const allBut = (...allowed) => ids(POOL).filter(id => !ids(allowed.flat()).includes(id));
+
+/** A day built from [twist, casual] pairs, one topic each, easiest first. */
+function dayOf(specs, taken = []) {
+  const day = [];
+  for (const [twist, casual] of specs) {
+    day.push(POOL.find(p => p.twist === twist && p.casual === casual && !taken.includes(p) && !day.some(d => d.template === p.template)));
+  }
+  return day.sort((a, b) => b.count - a.count);
+}
+
+/** Candidates with this twist, in topics the day has not used. */
+const spares = (day, twist, casual) => POOL.filter(p => p.twist === twist && p.casual === casual && !day.some(d => d.template === p.template));
+
+const MIXED = [['does', false], ['does', false], ['pop', true], ['when', true], ['plain', false], ['place', true], ['spelling', false]];
+
+/** Stores `day` two days ahead, bans its plain prompt and everything outside the day and `allowed`, and repairs. */
+function repairPlain(day, allowed) {
+  const { game, db } = setup({ banned: allBut(day.filter(p => p.twist !== 'plain'), allowed) });
+  storeDay(db, '2027-03-03', day);
+  const swapped = game.repairDays();
+  return { swapped, after: storedDay(db, '2027-03-03') };
+}
+
+test('failing and banned prompts are swapped out of future days, one for one', () => {
+  const { game, db } = setup();
+  game.dayPrompts('2027-03-01');
+  const today = storedDay(db, '2027-03-01');
+  const before = storedDay(db, '2027-03-05');
+  const [failing, banned] = [before[1], before[4]];
+  failDepth(db, failing.id);
+  failDepth(db, today[0].id);
+  const repairing = createGame({ db, now: () => Date.parse('2027-03-01T12:00:00Z'), banned: [banned.id] });
+  assert.ok(repairing.repairDays() >= 2);
+  const after = storedDay(db, '2027-03-05');
+  const kept = before.filter(p => p !== failing && p !== banned);
+  assert.deepEqual(after.filter(p => ids(kept).includes(p.id)), kept);
+  assert.equal(after.length, 7);
+  assert.ok(![failing.id, banned.id].some(id => ids(after).includes(id)));
+  assert.ok(followsMix(after));
+  assert.deepEqual(after.map(p => p.count), after.map(p => p.count).sort((a, b) => b - a));
+  assert.deepEqual(storedDay(db, '2027-03-01'), today);
+  const around = [];
+  for (let n = -REPEAT_DAYS + 1; n < REPEAT_DAYS; n++) {
+    const row = n && db.prepare('SELECT prompts FROM days WHERE date = ?').get(dayAfter('2027-03-05', n));
+    if (row) around.push(...ids(JSON.parse(row.prompts)));
+  }
+  assert.ok(after.filter(p => !kept.some(k => k.id === p.id)).every(p => !around.includes(p.id)));
+  assert.equal(repairing.repairDays(), 0);
+});
+
+test('a prompt is left in place when nothing can replace it', () => {
+  const { game, db } = setup({ banned: ids(POOL) });
+  const day = dayOf(MIXED);
+  storeDay(db, '2027-03-03', day);
+  assert.equal(game.repairDays(), 0);
+  assert.deepEqual(storedDay(db, '2027-03-03'), JSON.parse(JSON.stringify(day)));
+});
+
+test('a replacement is not used within 29 days either side', () => {
+  const day = dayOf(MIXED);
+  const only = spares(day, 'plain', false)[0];
+  for (const [offset, swaps] of [[-29, 0], [29, 0], [-30, 1], [30, 1]]) {
+    const { game, db } = setup({ banned: allBut(day.filter(p => p.twist !== 'plain'), only) });
+    storeDay(db, '2027-04-15', day);
+    storeDay(db, dayAfter('2027-04-15', offset), [only]);
+    assert.equal(game.repairDays(), swaps, `${offset} days away`);
+  }
+});
+
+test('a replacement that keeps the mix is chosen over a third of one twist', () => {
+  const day = dayOf(MIXED);
+  const fine = spares(day, 'look', false)[0];
+  const { swapped, after } = repairPlain(day, [...spares(day, 'does', false), fine]);
+  assert.equal(swapped, 1);
+  assert.ok(ids(after).includes(fine.id));
+});
+
+test('a third of one twist is better than a prompt with too few answers', () => {
+  const day = dayOf(MIXED);
+  const { swapped, after } = repairPlain(day, spares(day, 'does', false));
+  assert.equal(swapped, 1);
+  assert.equal(after.filter(p => p.twist === 'does').length, 3);
+});
+
+test('a swap that would leave too few casual prompts is not made', () => {
+  const day = dayOf([['does', false], ['does', false], ['pop', true], ['when', false], ['plain', true], ['place', false], ['spelling', false]]);
+  const { swapped, after } = repairPlain(day, spares(day, 'look', false));
+  assert.ok(spares(day, 'look', false).length);
+  assert.equal(swapped, 0);
+  assert.deepEqual(ids(after), ids(day));
+});
+
+test('a day saved before the mix gets no new spelling prompt, and its kept prompts stay as stored', () => {
+  const old = dayOf(Array(7).fill(['spelling', false])).map(({ twist, casual, ...p }) => p);
+  const { game, db } = setup({ banned: [old[2].id] });
+  storeDay(db, '2027-03-03', old);
+  assert.equal(game.repairDays(), 1);
+  const after = storedDay(db, '2027-03-03');
+  const kept = old.filter((_, i) => i !== 2);
+  assert.deepEqual(after.filter(p => ids(kept).includes(p.id)), kept);
+  const added = after.find(p => !ids(kept).includes(p.id));
+  assert.notEqual(added.twist, 'spelling');
+  assert.ok(!kept.some(p => p.template === added.template));
+});
+
+test('days are repaired after a vetting, and a failed repair does not stop the next one', async t => {
+  const results = ['busy', 'vetted', 'vetted'];
+  let repairs = 0;
+  const logged = t.mock.method(console, 'log', () => {});
+  const failed = t.mock.method(console, 'error', () => {});
+  const tick = () => vetAndRepair(
+    { vetNext: async () => results.shift() },
+    { repairDays: () => { if (!repairs++) throw new Error('locked'); return 2; } },
+  );
+  await tick();
+  assert.equal(repairs, 0);
+  await tick();
+  await tick();
+  assert.equal(repairs, 2);
+  assert.equal(failed.mock.callCount(), 1);
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+test('a skip that arrives after its prompt closed does not cost the next prompt', async () => {
+  const { game, id } = await atOpenPrompt(plain, { judge: fakeJudge({ valid: true, name: 'Zork', tier: 2 }) });
+  const { index } = game.next(id);
+  await game.answer(id, 'zork');
+  assert.equal(game.skip(id).skipped, true);
+  assert.equal(game.next(id).index, index + 1);
+});
+
+test('packages whose names differ only by a hyphen or a plural keep their own points', async () => {
+  const { game, db } = setup({ fetcher: url => registry(url.includes('requests') ? 60 : 500_000_000)(url) });
+  const any = game.pool.find(p => p.id === 'package:npm-any');
+  db.prepare('INSERT INTO days (date, prompts) VALUES (?, ?)').run('2027-03-01', JSON.stringify([any, ...game.pool.slice(0, 6)]));
+  assert.equal((await playerAnswers(game, any, 'requests')).points, 100);
+  assert.equal((await playerAnswers(game, any, 'request')).points, 10);
+});
+
+test('a missing download count does not fix the points of a package for the day', async () => {
+  let downloads = null;
+  const { game, db, tick } = setup({ fetcher: async url => url.includes('api.npmjs.org') || url.includes('pypistats.org')
+    ? (downloads == null ? reply(503) : registry(downloads)(url)) : registry(1)(url) });
+  const first = await atPackagePrompt({ game, tick });
+  const guess = solve(first.prompt);
+  assert.equal((await game.answer(first.id, guess)).points, 30);
+  downloads = 500_000_000;
+  db.exec('DELETE FROM cache');
+  assert.equal((await playerAnswers(game, first.prompt, guess)).points, 10);
+});
+
+test('a new round reads only recent days, however long the game has run', () => {
+  const { game, db, tick } = setup();
+  tick(400 * 86_400_000);
+  game.start();
+  const { first, n } = db.prepare('SELECT MIN(date) AS first, COUNT(*) AS n FROM days').get();
+  assert.ok(n < 60, `${n} days from ${first}`);
 });
