@@ -312,11 +312,18 @@ function lock(on) {
   $('drop').disabled = $('skip').disabled = on;
 }
 
+/** Fades new content in while it slides up a little. It can be used and focused from the first frame. */
+function enter(...elements) {
+  if (still) return;
+  for (const el of elements) el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(.16,1,.3,1)' });
+}
+
 /** Swaps the input row for the Climb button, or back. */
 function showClimb(on) {
   $('f').hidden = on;
   $('climb').hidden = !on;
   $(on ? 'climb' : 'a').focus();
+  enter($(on ? 'climb' : 'f'));
 }
 
 function stopClock() { clearInterval(ticking); ticking = null; }
@@ -329,6 +336,7 @@ async function ask() {
   total = p.total;
   $('num').textContent = `Prompt ${p.index + 1} of ${p.total}`;
   $('q').textContent = p.text;
+  enter($('num'), $('q'));
   $('msg').textContent = '';
   $('a').value = '';
   lock(false);
